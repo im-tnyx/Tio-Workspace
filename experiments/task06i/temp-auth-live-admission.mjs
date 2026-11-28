@@ -258,7 +258,7 @@ async function executeAdmittedRun(raw, trust, options) {
 
 export async function launchTempAuthLiveRun(authorizationPath) {
   if (process.platform !== 'linux' || process.getuid() === 0 || process.execArgv.length !== 0 || Object.keys(process.env).some(
-    name => name.startsWith('GIT_') || ['NODE_OPTIONS', 'NODE_DEBUG', 'NODE_DEBUG_NATIVE', 'SSLKEYLOGFILE'].includes(name)
+    name => /^(?:GIT_|NODE_|SSL_CERT_)/.test(name) || name === 'SSLKEYLOGFILE'
   )) throw fail('INDEPENDENT_TRUST_REQUIRED');
   const trust = readOwnerTrust();
   const raw = readLocalDocument(authorizationPath, process.getuid(), 0o077);
