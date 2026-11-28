@@ -1,7 +1,8 @@
 import { registerConditionalStorageFixtureTransport, getConditionalStorageFixtureProvider, getConditionalStorageFixtureRunId, observeConditionalStorageUpload, readObservedStorageCreation, decodeOfflineJwtClaims, extractOfflineStorageObjectId, canonicalStorageUuid, snapshotBoundedJwtClaims, MAX_OFFLINE_JWT_TOKEN_LENGTH } from './conditional-storage-fixture.mjs';
 import { admitInventoryEffects, snapshotInventoryEffectData, snapshotDirectInventoryInput } from './inventory-effect-admission.mjs';
 import { validateSessionRevocationEvidence } from './session-revocation-evidence.mjs';
-import { assertTempAuthFixtureResponse, assertTempAuthRequest, TEMP_AUTH_ORIGIN, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+import { assertTempAuthResponse, TEMP_AUTH_ORIGIN } from './temp-auth-pilot-contract.mjs';
+import { createTempAuthDispatchSequence, prepareTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
 // Hosted Probe Runner Specification & Harness for Task 06I-B1-H0-R2
 // Prepares the opt-in, fail-closed hosted test runner for future authorized testing.
 // Enforces strict safety gates:
@@ -2103,14 +2104,14 @@ export function createTempAuthPilotFixtureTransport(rawOptions) {
   const spec = extractValidatedPlainOptions(fixture, 'transportSpec');
   if (Object.hasOwn(spec, 'conditionalStorage')) throw new Error('TEMP_AUTH_STORAGE_NOT_ALLOWED');
   const scope = Object.freeze(Object.create(null));
-  TEMP_AUTH_FIXTURE_SCOPE.set(scope, { seed, plan: tempAuthRequestPlan(plan.userId), expiresAt, monotonicExpiresAt: effectiveMonotonicExpiresAt });
+  TEMP_AUTH_FIXTURE_SCOPE.set(scope, { seed, expiresAt, monotonicExpiresAt: effectiveMonotonicExpiresAt,
+    admitDispatch: createTempAuthDispatchSequence(plan.userId, expiresAt, effectiveMonotonicExpiresAt) });
   return createDeterministicFixtureTransport(spec, scope);
 }
 
 export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) {
   const pilot = scope === null ? null : TEMP_AUTH_FIXTURE_SCOPE.get(scope);
   if (scope !== null && !pilot) throw new Error('TEMP_AUTH_UNTRUSTED_TRANSPORT_SCOPE');
-  let pilotNext = 0;
   let pilotSession = null;
   if (rawSpec !== undefined && rawSpec !== null && utilTypes.isProxy(rawSpec)) {
     throw new Error('INVALID_DETERMINISTIC_FIXTURE_SPEC: Proxy object rejected at \'transportSpec\' (R7-02)');
@@ -2209,31 +2210,16 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
     }
     const opts = admitValidatedInput(rawOpts, 'transportRequestOptions');
     const signal = ownSchemaMeta(opts, 'signal', null);
-    const method = ownSchemaMeta(opts, 'method', 'GET').toUpperCase();
+    const requestedMethod = ownSchemaMeta(opts, 'method', 'GET');
+    const method = pilot ? requestedMethod : requestedMethod.toUpperCase();
     const runId = RUN_REQUEST_BUDGET_CONTEXT.getStore()?.runId;
     let pilotBody = null;
     if (pilot) {
       if (runId !== pilot.seed.plan.runId || journalForRun(runId)?.handle !== pilot.seed.handle) {
         throw new Error('TEMP_AUTH_TRANSPORT_RUN_MISMATCH');
       }
-      assertTempAuthRequest(pilot.plan, method, urlStr);
-      const createSeed = urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/admin/users';
-      const passwordGrant = urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=password';
-      const requestBody = ownSchemaMeta(opts, 'body', null);
-      if (createSeed || passwordGrant) {
-        if (typeof requestBody === 'string' && requestBody.length <= 1024) {
-          try { pilotBody = JSON.parse(requestBody); } catch { /* rejected below */ }
-        }
-        const expectedKeys = createSeed ? ['id', 'email', 'password', 'email_confirm'] : ['email', 'password'];
-        if (!pilotBody || Object.keys(pilotBody).length !== expectedKeys.length ||
-            !expectedKeys.every(field => Object.hasOwn(pilotBody, field)) ||
-            pilotBody.email !== pilot.seed.email || pilotBody.password !== pilot.seed.password ||
-            (createSeed && (pilotBody.id !== pilot.seed.userId || pilotBody.email_confirm !== true))) {
-          throw new Error('TEMP_AUTH_SEED_REQUEST_BODY_MISMATCH');
-        }
-      } else if (requestBody != null) {
-        throw new Error('TEMP_AUTH_UNEXPECTED_REQUEST_BODY');
-      }
+      const prepared = prepareTempAuthHostedRequest(pilot.seed, method, urlStr, ownSchemaMeta(opts, 'body', null));
+      pilotBody = prepared.body;
       const authUserRead = urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/user';
       const authLogout = urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/logout?scope=local';
       if (authUserRead || authLogout) {
@@ -2270,19 +2256,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
     return executeCurrentTransportRequest(transport, signal, (ordinal, recordCreation) => runWithBlockedRealFetch(async () => {
       if (pilot) {
         // Journal I/O can outlast the authorization even after the dispatch marker.
-        if (Date.now() >= pilot.expiresAt || performance.now() >= pilot.monotonicExpiresAt) throw new Error('TEMP_AUTH_AUTHORIZATION_EXPIRED');
-        const matches = entry => entry?.method === method && entry.url === urlStr;
-        if (!matches(pilot.plan[pilotNext])) {
-          // A failed probe may go directly to seed-last cleanup only with the
-          // original H5 proof. The transport never retries an earlier step.
-          if (pilotNext >= 3 && pilotNext < 6 && matches(pilot.plan[6]) &&
-              seedCanDelete(pilot.seed.inventory, pilot.seed, ordinal)) {
-            pilotNext = 6;
-          } else {
-            throw new Error('TEMP_AUTH_REQUEST_OUT_OF_ORDER');
-          }
-        }
-        pilotNext += 1;
+        pilot.admitDispatch(method, urlStr, () => seedCanDelete(pilot.seed.inventory, pilot.seed, ordinal));
       }
       let pathname = urlStr;
       try {
@@ -2396,7 +2370,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
         const envelope = (identityAbsence || (tokenExchange && response.status === 200))
           ? await parseResponseEnvelope(response) : response;
         const body = snapshotJwtRecord(envelope.body);
-        assertTempAuthFixtureResponse(method, urlStr, { status: response.status, ok: response.ok, body });
+        assertTempAuthResponse(method, urlStr, { status: response.status, ok: response.ok, body });
         if (tokenExchange && response.status === 200) {
           const token = body?.access_token;
           const claims = decodeOfflineJwtClaims(token);

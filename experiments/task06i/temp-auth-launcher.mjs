@@ -25,7 +25,7 @@ const AUTHORIZATION_FIELDS = [
 const RUNTIME_FILES = [
   'conditional-storage-fixture.mjs', 'hosted-probe-runner.mjs', 'inventory-effect-admission.mjs',
   'offline-recovery-journal.mjs', 'preflight-evaluator.mjs', 'run-request-budget.mjs',
-  'session-revocation-evidence.mjs', 'temp-auth-launcher.mjs', 'temp-auth-operator-credentials.mjs',
+  'session-revocation-evidence.mjs', 'temp-auth-hosted-transport.mjs', 'temp-auth-launcher.mjs', 'temp-auth-operator-credentials.mjs',
   'temp-auth-pilot-contract.mjs'
 ];
 const FAULTS = new Set(['none', 'preexisting', 'generic-404', 'unreadable-404', 'create-lost', 'create-wrong-id',

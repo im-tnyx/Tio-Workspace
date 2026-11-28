@@ -28,7 +28,7 @@ export function assertTempAuthRequest(plan, method, url) {
   }
 }
 
-export function assertTempAuthFixtureResponse(method, url, response) {
+export function assertTempAuthResponse(method, url, response) {
   const { status, ok, body } = response;
   if (ok !== (status >= 200 && status < 300)) {
     throw new Error('TEMP_AUTH_RESPONSE_STATUS_MISMATCH');
