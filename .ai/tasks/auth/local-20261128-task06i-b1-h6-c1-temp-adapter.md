@@ -27,7 +27,7 @@
 
 Review the exact PR HEAD and raw-byte digest, the signed-scope boundary, request normalization, journal ownership before cleanup, the non-extending deadlines, and credential lifetime. Opaque API keys are scoped by independently confirmed owner provenance and digest binding. The key format alone does not establish project ownership. Hosted gateway behavior, session invalidation, cold recovery and conditional deletion are unverified. Reverting the PR restores the offline C0 baseline.
 
-Review target is `im-tio`. Review verdict is pending. An exact-head approval and separate owner merge permission are required. Gate 3 remains separately authorized, with review-to-merged-tree equivalence, fresh config readback and a new per-run authorization.
+Review target is `im-tio`. Review verdict is pending. An exact-head approval and separate owner merge permission are required. Gate 3 requires its own owner authorization, review-to-merged-tree equivalence, fresh config readback and a new per-run authorization.
 
 ## Validation
 
