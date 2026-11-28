@@ -29,9 +29,21 @@ Review the exact PR HEAD and raw-byte digest, the signed-scope boundary, request
 
 Review target is `im-tio`. Review verdict is pending. An exact-head approval and separate owner merge permission are required. Gate 3 requires its own owner authorization, review-to-merged-tree equivalence, fresh config readback and a new per-run authorization.
 
+### P2 credential lifetime remediation
+
+[PR #53 finding](https://github.com/im-tnyx/Tio-Workspace/pull/53#discussion_r4727232598) flagged an immutable API-key copy at the reviewed HEAD `932ab774e75280c9696fb793633d9ca16d705fb7`. The transport passes a request-owned key buffer into Node HTTPS. It also builds the optional Bearer header and outgoing body in mutable buffers. The request wipes these buffers on success, timeout, redirect rejection and failure. The operator key lease owns a separate buffer and clears it when the lease closes. Node HTTP serialization, TLS and the existing source strings have their own lifetimes. The implementation establishes buffer cleanup within the adapter.
+
+The regression tests exercise Node HTTPS serialization over an in-memory socket, then exercise timeout with a late TLS event, redirect and request errors with inert request handlers. The review thread remains open pending independent verification by `im-tio` on the exact remediation HEAD. The PR records that HEAD and its committed runtime digest.
+
+### Gate 3 prerequisites
+
+- Verify that the exact approved runtime and all manifest files match the merged tree. Establish the owner trust root independently, confirm the exact TEMP hook and Auth preflight config, and authorize a fresh, short-lived, single-run signed receipt and TEMP key provenance.
+- Provide a live launcher behind a separate owner-approved invocation. It must issue and consume a single-use receipt bound to the journal dispatch ordinal, exact seed and permitted route, correlated session where required, masked key lease and original UTC and monotonic deadlines. Verify cold recovery operator handoff and keep default invocation dry.
+- Gate 2 retains the hard-blocked dispatcher. Hosted gateway behavior and conditional deletion remain unverified.
+
 ## Validation
 
-- Network-disabled Linux Docker regressions passed on the implementation working tree (Task 06I `581/581`, Task 06H `115/115`). Exact-HEAD evidence and the raw-byte runtime digest are recorded in the feature PR.
+- Initial Gate 2 network-disabled Linux Docker regressions passed (Task 06I `581/581`, Task 06H `115/115`). Exact remediation HEAD evidence and its raw-byte runtime digest are recorded in the feature PR.
 - The local PostgreSQL parity harness returned PostgreSQL 17.11, `18/18 POSTGRES_VERIFIED`. `npm run verify` passed token checks, typecheck, ESLint and `22/22` shell tests.
 - The required App-owned check is `Commit attribution guard`. Its GitHub result and the supplemental parity/security results belong to the exact PR HEAD.
 

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { PassThrough, Readable } from 'node:stream';
+import { EventEmitter } from 'node:events';
+import { Agent, request } from 'node:https';
+import { Duplex, PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
 import {
   assertTempAuthHostedRuntime, createTempAuthDispatchSequence, dispatchTempAuthHostedRequest,
-  prepareTempAuthHostedRequest, readTempAuthHostedResponse
+  prepareTempAuthHostedRequest, readTempAuthHostedResponse, sendTempAuthRequest
 } from './temp-auth-hosted-transport.mjs';
 import { useTempAuthOperatorKey, withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
 import { TEMP_AUTH_ORIGIN, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
@@ -96,6 +98,135 @@ test('C1 rejects redirects and unproven or oversized responses from in-memory st
   const oversized = Buffer.alloc(65_537, 33);
   await assert.rejects(readTempAuthHostedResponse(prepare(0), response(200, [oversized])), /RESPONSE_LIMIT/);
   assert.ok(oversized.every(value => value === 0));
+});
+
+function credentialRequest(prepared, overrides = {}) {
+  return {
+    prepared, key: Buffer.from('inert-http-fixture-key'), expiresAt: Date.now() + 60_000,
+    monotonicExpiresAt: performance.now() + 60_000, ...overrides
+  };
+}
+
+function recordingRequest() {
+  const socket = new EventEmitter();
+  const outbound = new EventEmitter();
+  const observation = { opens: 0, writes: 0, destroyed: 0 };
+  outbound.end = body => {
+    observation.writes += 1;
+    observation.body = body;
+  };
+  outbound.destroy = () => { observation.destroyed += 1; };
+  return {
+    observation, outbound, socket,
+    open(headers, respond) {
+      observation.opens += 1;
+      observation.headers = headers;
+      observation.respond = respond;
+      return outbound;
+    }
+  };
+}
+
+function assertWiped(bytes) {
+  assert.ok(Buffer.isBuffer(bytes));
+  assert.ok(bytes.every(value => value === 0));
+}
+
+test('C1 sends wipeable key and bearer headers through Node HTTPS serialization with an in-memory socket', async t => {
+  const bearer = 'inert.fixture.token';
+  const options = credentialRequest(prepare(5), { sessionBearer: bearer });
+  const expectedKeyHeader = Buffer.concat([Buffer.from('apikey: '), options.key, Buffer.from('\r\n')]);
+  const expectedBearer = Buffer.from('authorization: Bearer inert.fixture.token\r\n');
+  let serialized = false;
+  let outbound;
+  let requestKey;
+  let requestBearer;
+  class OfflineAgent extends Agent {
+    createConnection() {
+      const socket = new Duplex({
+        read() {},
+        write(bytes, _encoding, done) {
+          serialized = bytes.includes(expectedKeyHeader) && bytes.includes(expectedBearer);
+          done();
+          this.push(Buffer.from('HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n'));
+        }
+      });
+      setImmediate(() => socket.emit('secureConnect'));
+      return socket;
+    }
+  }
+  const agent = new OfflineAgent();
+  t.after(() => agent.destroy());
+  const response = await sendTempAuthRequest(options, (headers, respond) => {
+    requestKey = headers.apikey;
+    requestBearer = headers.authorization;
+    assert.ok(Buffer.isBuffer(requestKey) && requestKey.equals(options.key));
+    assert.notEqual(requestKey, options.key);
+    assert.ok(Buffer.isBuffer(requestBearer));
+    outbound = request({ hostname: 'offline.invalid', agent, headers }, respond);
+    return outbound;
+  });
+  assert.equal(response.status, 204);
+  assert.equal(serialized, true);
+  assert.equal(outbound.getHeader('apikey'), requestKey);
+  assert.equal(outbound.getHeader('authorization'), requestBearer);
+  assertWiped(requestKey);
+  assertWiped(requestBearer);
+  assert.ok(options.key.equals(Buffer.from('inert-http-fixture-key')));
+});
+
+test('C1 wipes request credentials on timeout and never writes after late TLS connection', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { observation, outbound, socket, open } = recordingRequest();
+  const pending = sendTempAuthRequest(credentialRequest(prepare(4), { sessionBearer: 'inert.fixture.token' }), open);
+  outbound.emit('socket', socket);
+  t.mock.timers.tick(10_000);
+  await assert.rejects(pending, /TEMP_AUTH_HTTPS_DEADLINE/);
+  assertWiped(observation.headers.apikey);
+  assertWiped(observation.headers.authorization);
+  socket.emit('secureConnect');
+  assert.equal(observation.writes, 0);
+  assert.equal(observation.destroyed, 1);
+});
+
+test('C1 rejects a redirect without retry and wipes the key and request body', async () => {
+  const { observation, outbound, socket, open } = recordingRequest();
+  const requestBody = JSON.stringify(create);
+  const pending = sendTempAuthRequest(credentialRequest(prepare(1, requestBody), { requestBody }), open);
+  outbound.emit('socket', socket);
+  socket.emit('secureConnect');
+  assert.ok(Buffer.isBuffer(observation.body) && observation.body.equals(Buffer.from(requestBody)));
+  assert.equal(observation.headers['content-length'], observation.body.length);
+  await observation.respond(Object.assign(Readable.from([]), {
+    statusCode: 307, headers: { location: 'https://other.invalid/' }
+  }));
+  await assert.rejects(pending, /TEMP_AUTH_HTTPS_RESPONSE_REJECTED/);
+  assertWiped(observation.headers.apikey);
+  assertWiped(observation.body);
+  assert.equal(observation.opens, 1);
+  assert.equal(observation.writes, 1);
+  assert.equal(observation.destroyed, 1);
+});
+
+test('C1 wipes request credentials when opening or sending fails and sanitizes the error', async () => {
+  const options = credentialRequest(prepare(5), { sessionBearer: 'inert.fixture.token' });
+  let captured;
+  await assert.rejects(sendTempAuthRequest(options, headers => {
+    captured = headers;
+    throw new Error('synthetic untrusted opener detail');
+  }), { message: 'TEMP_AUTH_HTTPS_REQUEST_FAILED' });
+  assertWiped(captured.apikey);
+  assertWiped(captured.authorization);
+
+  const { observation, outbound, socket, open } = recordingRequest();
+  const pending = sendTempAuthRequest(options, open);
+  outbound.emit('socket', socket);
+  socket.emit('secureConnect');
+  outbound.emit('error', new Error('synthetic untrusted request detail'));
+  await assert.rejects(pending, { message: 'TEMP_AUTH_HTTPS_REQUEST_FAILED' });
+  assertWiped(observation.headers.apikey);
+  assertWiped(observation.headers.authorization);
+  assert.equal(observation.destroyed, 1);
 });
 
 test('C1 refuses historical runtime receipts and the current matched runtime still cannot reach the wire', async () => {

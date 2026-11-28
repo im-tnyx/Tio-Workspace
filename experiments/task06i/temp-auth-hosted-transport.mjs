@@ -93,8 +93,9 @@ export async function dispatchTempAuthHostedRequest({ runtime, reviewed, authori
     requireHostedExecutionAuthority(authority, runtime);
   const prepared = prepareTempAuthHostedRequest(seed, method, url, body);
   assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
-  return useTempAuthOperatorKey(keyLease, prepared.keyKind, key =>
-    sendHttps(prepared, key, sessionBearer, expiresAt, monotonicExpiresAt));
+  return useTempAuthOperatorKey(keyLease, prepared.keyKind, key => sendTempAuthRequest({
+    prepared, key, sessionBearer, requestBody: body, expiresAt, monotonicExpiresAt
+  }, (headers, onResponse) => request({ ...prepared.options, headers }, onResponse)));
 }
 
 export async function readTempAuthHostedResponse(prepared, response) {
@@ -122,57 +123,93 @@ export async function readTempAuthHostedResponse(prepared, response) {
   }
 }
 
-function sendHttps(prepared, key, sessionBearer, expiresAt, monotonicExpiresAt) {
-  const headers = { apikey: key.toString('ascii'), accept: 'application/json' };
+// The opener receives only headers and the response handler. Native HTTPS is
+// bound to the pinned destination by the gated caller above.
+export async function sendTempAuthRequest({
+  prepared, key, sessionBearer, requestBody, expiresAt, monotonicExpiresAt
+}, openRequest) {
   if (prepared.usesSession) {
     if (typeof sessionBearer !== 'string' || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(sessionBearer) ||
         sessionBearer.length > 16 * 1024) throw new Error('TEMP_AUTH_SESSION_PROVENANCE_UNVERIFIED');
-    headers.authorization = 'Bearer ' + sessionBearer;
   } else if (sessionBearer != null) {
     throw new Error('TEMP_AUTH_UNEXPECTED_SESSION_BEARER');
   }
-  const body = prepared.body === null ? undefined : JSON.stringify(prepared.body);
-  if (body !== undefined) {
-    headers['content-type'] = 'application/json';
-    headers['content-length'] = Buffer.byteLength(body);
-  }
-  const remaining = Math.min(REQUEST_TIMEOUT_MS, expiresAt - Date.now(), monotonicExpiresAt - performance.now());
   assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
-  return new Promise((resolve, reject) => {
-    let outbound;
-    const timer = setTimeout(() => {
-      outbound.destroy();
-      reject(new Error('TEMP_AUTH_HTTPS_DEADLINE'));
-    }, Math.max(1, Math.floor(remaining)));
-    const fail = code => {
-      clearTimeout(timer);
-      outbound?.destroy();
-      reject(new Error(code));
-    };
-    try {
-      outbound = request({ ...prepared.options, headers }, async response => {
-        try {
-          const result = await readTempAuthHostedResponse(prepared, response);
-          assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
-          clearTimeout(timer);
-          resolve(result);
-        } catch {
-          fail('TEMP_AUTH_HTTPS_RESPONSE_REJECTED');
+  // Mutable copies owned by this request. Node's HTTP serializer and TLS
+  // stack may retain their own copies beyond this cleanup boundary.
+  const apiKey = Buffer.from(key);
+  let authorization;
+  let body;
+  try {
+    const headers = { apikey: apiKey, accept: 'application/json' };
+    if (prepared.usesSession) {
+      const prefix = 'Bearer ';
+      authorization = Buffer.alloc(prefix.length + sessionBearer.length);
+      authorization.write(prefix, 'ascii');
+      authorization.write(sessionBearer, prefix.length, 'ascii');
+      headers.authorization = authorization;
+    }
+    if (requestBody != null) {
+      body = Buffer.from(requestBody, 'utf8');
+      headers['content-type'] = 'application/json';
+      headers['content-length'] = body.length;
+    }
+    const remaining = Math.min(REQUEST_TIMEOUT_MS, expiresAt - Date.now(), monotonicExpiresAt - performance.now());
+    assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
+    return await new Promise((resolve, reject) => {
+      let outbound;
+      let settled = false;
+      const timer = setTimeout(() => finish('TEMP_AUTH_HTTPS_DEADLINE'), Math.max(1, Math.floor(remaining)));
+      function finish(errorCode, response) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (errorCode) {
+          reject(new Error(errorCode));
+          outbound?.destroy();
+        } else {
+          resolve(response);
         }
-      });
-      outbound.once('error', () => fail('TEMP_AUTH_HTTPS_REQUEST_FAILED'));
-      outbound.once('socket', socket => {
-        socket.once('secureConnect', () => {
+      }
+      try {
+        outbound = openRequest(headers, async response => {
+          if (settled) {
+            response.destroy();
+            return;
+          }
           try {
+            const result = await readTempAuthHostedResponse(prepared, response);
             assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
-            outbound.end(body);
+            finish(null, result);
           } catch {
-            fail('TEMP_AUTH_HTTPS_DEADLINE');
+            finish('TEMP_AUTH_HTTPS_RESPONSE_REJECTED');
           }
         });
-      });
-    } catch {
-      fail('TEMP_AUTH_HTTPS_REQUEST_FAILED');
-    }
-  });
+        outbound.once('error', () => finish('TEMP_AUTH_HTTPS_REQUEST_FAILED'));
+        outbound.once('socket', socket => {
+          if (settled) return;
+          socket.once('secureConnect', () => {
+            if (settled) return;
+            try {
+              assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
+            } catch {
+              finish('TEMP_AUTH_HTTPS_DEADLINE');
+              return;
+            }
+            try {
+              outbound.end(body);
+            } catch {
+              finish('TEMP_AUTH_HTTPS_REQUEST_FAILED');
+            }
+          });
+        });
+      } catch {
+        finish('TEMP_AUTH_HTTPS_REQUEST_FAILED');
+      }
+    });
+  } finally {
+    apiKey.fill(0);
+    authorization?.fill(0);
+    body?.fill(0);
+  }
 }
