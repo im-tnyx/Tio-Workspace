@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { PassThrough } from 'node:stream';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { dispatchTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
+import { reopenOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
+import {
+  createTempAuthDispatchReceiptStore, rehearseTempAuthLiveAdmission, tempAuthLivePayload,
+  tempAuthPreflightDigest, verifyTempAuthLiveAuthorization
+} from './temp-auth-live-admission.mjs';
+import { TEMP_AUTH_PROJECT } from './temp-auth-pilot-contract.mjs';
+
+const hash = value => createHash('sha256').update(value).digest('hex');
+const keys = generateKeyPairSync('ed25519');
+const synthetic = ['publishable', 'secret'].map(kind => ['sb', kind, 'localFixtureOnly12345678'].join('_'));
+
+function setup(t) {
+  const parent = realpathSync.native(tmpdir());
+  const directory = realpathSync.native(mkdtempSync(join(parent, 'tio-gate3a-')));
+  t.after(() => {
+    assert.ok(resolve(directory).startsWith(parent + sep));
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const now = Date.now();
+  const iso = time => new Date(time).toISOString();
+  const trust = {
+    ownerPublicKey: keys.publicKey.export({ format: 'pem', type: 'spki' }),
+    ownerKeySha256: hash(keys.publicKey.export({ format: 'der', type: 'spki' })),
+    operator: 'synthetic-operator', journalDirectory: directory, baseHead: 'a'.repeat(40),
+    reviewedHead: 'b'.repeat(40), mergedHead: 'c'.repeat(40), runtimeDigest: 'd'.repeat(64), tree: 'e'.repeat(40)
+  };
+  const execution = { operator: trust.operator, head: trust.mergedHead, digest: trust.runtimeDigest,
+    reviewedTree: trust.tree, mergedTree: trust.tree, mergeParent: trust.baseHead };
+  const preflight = {
+    projectRef: TEMP_AUTH_PROJECT, observedAt: iso(now - 2000), catalogEvidenceDigest: 'f'.repeat(64),
+    authConfig: {
+      disable_signup: true, external_email_magic_link_disabled: true, jwt_exp: 300,
+      hook_custom_access_token_enabled: true, hook_send_email_enabled: true,
+      hook_custom_access_token_uri: 'pg-functions://postgres/private_auth/custom_access_token_hook',
+      hook_send_email_uri: 'pg-functions://postgres/private_auth/send_email_hook'
+    }
+  };
+  const base = {
+    projectRef: TEMP_AUTH_PROJECT, purpose: 'TEMP_AUTH_HOOK_01_SESSION_01', operator: trust.operator,
+    runId: 'h4-' + randomUUID(), baseHead: trust.baseHead, reviewedHead: trust.reviewedHead, mergedHead: trust.mergedHead,
+    runtimeDigest: trust.runtimeDigest, tree: trust.tree, journalDirectoryDigest: hash(directory),
+    issuedAt: iso(now - 1000), expiresAt: iso(now + 25_000), preflightAt: preflight.observedAt,
+    preflightDigest: tempAuthPreflightDigest(preflight), publishableDigest: hash(synthetic[0]), secretDigest: hash(synthetic[1])
+  };
+  function authorization(overrides = {}, signer = keys.privateKey) {
+    const statement = { ...base, ...overrides };
+    return { statement, preflight, signature: sign(null, tempAuthLivePayload(statement), signer).toString('base64url') };
+  }
+  return { directory, now, iso, trust, execution, preflight, base, authorization };
+}
+
+function tty(values = synthetic) {
+  const input = new PassThrough();
+  input.isTTY = true;
+  input.isRaw = false;
+  input.setRawMode = flag => { input.isRaw = flag; };
+  let index = 0;
+  const transcript = [];
+  const output = { write(text) {
+    transcript.push(text);
+    if (text.includes('key (hidden)') && index < values.length) {
+      const value = values[index++];
+      queueMicrotask(() => input.write(Buffer.from(value + '\r')));
+    }
+  } };
+  return { input, output, transcript };
+}
+
+if (process.argv[2] === '--gate3a-crash-fixture') {
+  const { auth, trust, execution } = JSON.parse(readFileSync(0, 'utf8'));
+  const prepare = DatabaseSync.prototype.prepare;
+  DatabaseSync.prototype.prepare = function (...args) {
+    const statement = prepare.apply(this, args);
+    if (!args[0].startsWith('UPDATE journal SET payload')) return statement;
+    return { run(...params) {
+      const event = JSON.parse(params[0])[4].at(-1);
+      const result = statement.run(...params);
+      if (event[0] === 'dispatch' && event[1] === 2) process.kill(process.pid, 'SIGKILL');
+      return result;
+    } };
+  };
+  const io = tty();
+  await rehearseTempAuthLiveAdmission(auth, trust, execution, 'none', io.input, io.output);
+  process.exit(71);
+}
+
+test('Gate 3A requires the pinned Ed25519 key and signed exact scope', t => {
+  const s = setup(t);
+  const verify = raw => verifyTempAuthLiveAuthorization(raw, s.trust, s.execution, s.now);
+  assert.equal(verify(s.authorization()).runId, s.base.runId);
+  assert.throws(() => verify(null));
+  const otherSigner = generateKeyPairSync('ed25519');
+  assert.throws(() => verify(s.authorization({}, otherSigner.privateKey)), /OWNER_SIGNATURE/);
+  assert.throws(() => verifyTempAuthLiveAuthorization(s.authorization(),
+    { ...s.trust, ownerKeySha256: '0'.repeat(64) }, s.execution, s.now), /OWNER_SIGNATURE/);
+  for (const overrides of [
+    { projectRef: 'other' }, { purpose: 'other' }, { operator: 'other' }, { runId: 'other' },
+    { reviewedHead: s.trust.mergedHead }, { tree: '0'.repeat(40) }, { runtimeDigest: '0'.repeat(64) },
+    { journalDirectoryDigest: '0'.repeat(64) }, { publishableDigest: 'not-a-digest' },
+    { secretDigest: s.base.publishableDigest }, { expiresAt: s.iso(s.now) },
+    { issuedAt: s.iso(s.now + 1000) }, { preflightDigest: '0'.repeat(64) }
+  ]) assert.throws(() => verify(s.authorization(overrides)), /AUTHORIZATION_SCOPE/);
+  for (const overrides of [
+    { reviewedTree: 'a'.repeat(40) }, { mergedTree: 'a'.repeat(40) }, { mergeParent: '0'.repeat(40) },
+    { head: s.trust.reviewedHead }, { operator: 'other' }
+  ]) assert.throws(() => verifyTempAuthLiveAuthorization(s.authorization(), s.trust,
+    { ...s.execution, ...overrides }, s.now), /AUTHORIZATION_SCOPE/);
+});
+
+test('Gate 3A rejects old runtime identities and stale or changed preflight', t => {
+  const s = setup(t);
+  for (const digest of [
+    '38f1f697dad9026c7d5a588376bddfe503a21477a7833c582c60575be943f6a4',
+    '8262d08316f6e367da39d92616a52ffd15e0fa74da42af21be38f3980a7c0979'
+  ]) assert.throws(() => verifyTempAuthLiveAuthorization(s.authorization({ runtimeDigest: digest }),
+    { ...s.trust, runtimeDigest: digest }, { ...s.execution, digest }, s.now), /AUTHORIZATION_SCOPE/);
+  const stale = { ...s.preflight, observedAt: s.iso(s.now - 300_000) };
+  assert.throws(() => verifyTempAuthLiveAuthorization({
+    ...s.authorization({ preflightAt: stale.observedAt, preflightDigest: tempAuthPreflightDigest(stale) }), preflight: stale
+  }, s.trust, s.execution, s.now), /AUTHORIZATION_SCOPE/);
+  assert.throws(() => verifyTempAuthLiveAuthorization({
+    ...s.authorization(), preflight: { ...s.preflight, authConfig: { ...s.preflight.authConfig, jwt_exp: 301 } }
+  }, s.trust, s.execution, s.now), /PREFLIGHT_MISMATCH/);
+});
+
+test('Gate 3A authenticates receipt identity once and excludes unissued receipts from native HTTPS', async () => {
+  const store = createTempAuthDispatchReceiptStore();
+  const item = Object.freeze({ ordinal: 1 });
+  const receipt = store.issue(item);
+  await assert.rejects(dispatchTempAuthHostedRequest({ authority: receipt }), /LIVE_BLOCKED/);
+  assert.equal(store.consume(receipt), item);
+  assert.throws(() => store.consume(receipt), /LIVE_BLOCKED/);
+  assert.throws(() => createTempAuthDispatchReceiptStore().consume(receipt), /LIVE_BLOCKED/);
+});
+
+test('Gate 3A consumes a signed run once and proves the eight-request sequence through inert responses', async t => {
+  const s = setup(t);
+  const auth = s.authorization();
+  const io = tty();
+  const pending = rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'none', io.input, io.output);
+  const duplicate = tty();
+  await assert.rejects(rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'none',
+    duplicate.input, duplicate.output), /RECOVERY_JOURNAL_BUSY|EEXIST/);
+  assert.equal(duplicate.transcript.length, 0);
+  const report = await pending;
+  assert.deepEqual(report, { runId: s.base.runId, recoveryOperator: s.trust.operator,
+    status: 'OFFLINE_GATE3A_PASS', dispatchesAdmitted: 8, consumed: 8 });
+  await assert.rejects(rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'none',
+    duplicate.input, duplicate.output), /EEXIST/);
+  assert.equal(duplicate.transcript.length, 0);
+  const bytes = readFileSync(join(s.directory, s.base.runId + '.sqlite'));
+  assert.ok(synthetic.every(value => !bytes.includes(value) && !io.transcript.join('').includes(value)));
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+  try {
+    assert.equal(journal.report().status, 'CLEANUP_VERIFIED_SUCCESS');
+  } finally {
+    journal.close();
+  }
+});
+
+test('Gate 3A preserves a lost creation response for named recovery without delete or replay', async t => {
+  const s = setup(t);
+  const io = tty();
+  const report = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, s.execution, 'create-lost', io.input, io.output);
+  assert.equal(report.status, 'RECOVERY_REQUIRED');
+  assert.equal(report.recoveryOperator, s.trust.operator);
+  assert.equal(report.dispatchesAdmitted, 2);
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+  try {
+    const pending = journal.report();
+    assert.equal(pending.status, 'RECOVERY_REQUIRED');
+    assert.deepEqual(pending.attempts.map(a => a.kind), ['read', 'seed_create']);
+    assert.deepEqual(pending.residual.credentialDependent, [2]);
+  } finally {
+    journal.close();
+  }
+});
+
+test('Gate 3A cold recovery keeps the signed operator and consumed ordinal across process death', async t => {
+  const s = setup(t);
+  const auth = s.authorization();
+  const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--gate3a-crash-fixture'], {
+    input: JSON.stringify({ auth, trust: s.trust, execution: s.execution }), encoding: 'utf8', timeout: 15_000
+  });
+  assert.equal(child.signal, 'SIGKILL', child.stderr);
+  const io = tty();
+  await assert.rejects(rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'none', io.input, io.output), /EEXIST/);
+  assert.equal(io.transcript.length, 0);
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+  try {
+    const report = journal.report();
+    assert.equal(report.status, 'RECOVERY_REQUIRED');
+    assert.equal(report.liveAdmission.operator, s.trust.operator);
+    assert.equal(report.liveAdmission.wire, 'inert');
+    assert.equal(report.consumed, 2);
+    assert.deepEqual(report.residual.credentialDependent, [2]);
+  } finally {
+    journal.close();
+  }
+});
+
+test('Gate 3A rejects mismatched masked credentials before reserving a request', async t => {
+  const s = setup(t);
+  const io = tty();
+  const report = await rehearseTempAuthLiveAdmission(s.authorization({ secretDigest: '0'.repeat(64) }),
+    s.trust, s.execution, 'none', io.input, io.output);
+  assert.equal(report.status, 'RECOVERY_REQUIRED');
+  assert.equal(report.consumed, 0);
+  assert.equal(report.dispatchesAdmitted, 0);
+  assert.equal(io.input.isRaw, false);
+});
+
+test('Gate 3A does not extend the masked admission window across a wall-clock rollback', async t => {
+  const s = setup(t);
+  const io = tty();
+  const now = Date.now.bind(Date);
+  const monotonic = performance.now.bind(performance);
+  let rolledBack = false;
+  t.mock.method(Date, 'now', () => now() - (rolledBack ? 1_000 : 0));
+  t.mock.method(performance, 'now', () => monotonic() + (rolledBack ? 30_000 : 0));
+  const write = io.output.write;
+  io.output.write = text => {
+    if (text.includes('secret key (hidden)')) rolledBack = true;
+    write(text);
+  };
+  const report = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, s.execution, 'none', io.input, io.output);
+  assert.equal(rolledBack, true);
+  assert.equal(report.status, 'RECOVERY_REQUIRED');
+  assert.equal(report.consumed, 0);
+  assert.equal(report.dispatchesAdmitted, 0);
+  assert.equal(io.input.isRaw, false);
+});
+
+test('Gate 3A stops during pacing when the original monotonic window expires', async t => {
+  const s = setup(t);
+  const io = tty();
+  const monotonic = performance.now.bind(performance);
+  let expired = false;
+  let reads = 0;
+  t.mock.method(performance, 'now', () => monotonic() + (expired ? 30_000 : 0));
+  const observed = { ...s.execution, get digest() {
+    if (++reads === 5) setTimeout(() => { expired = true; }, 10);
+    return s.execution.digest;
+  } };
+  const report = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, observed, 'none', io.input, io.output);
+  assert.equal(expired, true);
+  assert.equal(report.status, 'RECOVERY_REQUIRED');
+  assert.equal(report.dispatchesAdmitted, 1);
+  assert.equal(report.consumed, 1);
+});
+
+test('Gate 3A expiry at cleanup preserves the journaled deletion obligation without entering the provider', async t => {
+  const s = setup(t);
+  const io = tty();
+  const monotonic = performance.now.bind(performance);
+  let expired = false;
+  let reads = 0;
+  t.mock.method(performance, 'now', () => monotonic() + (expired ? 30_000 : 0));
+  const observed = { ...s.execution, get digest() {
+    if (++reads === 16) expired = true;
+    return s.execution.digest;
+  } };
+  const report = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, observed, 'none', io.input, io.output);
+  assert.equal(expired, true);
+  assert.equal(report.status, 'RECOVERY_REQUIRED');
+  assert.equal(report.dispatchesAdmitted, 6);
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+  try {
+    const pending = journal.report();
+    assert.equal(pending.attempts.at(-1).kind, 'auth_delete');
+    assert.deepEqual(pending.residual.credentialDependent, [2, 4, 7]);
+  } finally {
+    journal.close();
+  }
+});

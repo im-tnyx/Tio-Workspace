@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | `REVIEW_PENDING` · hosted execution `BLOCKED` |
+| Status | **MERGED / VERIFIED** · hosted execution **BLOCKED** |
 | Implementation owner | Codex root |
 | Previous agent | None for H6-C1 |
 | Last commit agent | Codex root, exact implementation HEAD and runtime digest recorded in the feature PR |
@@ -14,7 +14,7 @@
 
 - Stage A passed on the authorized baseline. Only failed jobs of workflow `46120465900` were rerun. Attempt 2 logged PostgreSQL 17.11, `POSTGRES_VERIFIED`, 18 evaluated and 18 matched. [Actual CI job](https://github.com/im-tnyx/Tio-Workspace/actions/runs/46120465900/job/140992329019)
 - Gate 2 adds a pinned HTTPS adapter and reuses its request, sequence, deadline and response policy in the existing journal-bound offline runner. The runner retains its exact seed/session ownership checks, single shared attempt budget (8 nominal, 25 maximum, 1,000 ms spacing, zero reserve) and fail-closed recovery. A forward jump to the existing cleanup route requires durable seed ownership proof for that ordinal.
-- The candidate wire method has a hard gate with no execution authority issuer. A future admission must supply a single-use journal-backed dispatch receipt with the private seed, the correlated session where applicable, the scoped key lease and the original UTC and monotonic deadlines. There is no live launcher path in Gate 2. [Merged decision packet](local-20261127-task06i-b1-h6-controlled-temp-readiness.md#next-hosted-admission-decision-packet-h6-c1--no-go)
+- The candidate wire method had a hard gate with no execution authority issuer in Gate 2. [Merged decision packet](../../tasks/auth/local-20261127-task06i-b1-h6-controlled-temp-readiness.md#next-hosted-admission-decision-packet-h6-c1--no-go)
 
 ## Changed paths
 
@@ -27,7 +27,7 @@
 
 Review the exact PR HEAD and raw-byte digest, the signed-scope boundary, request normalization, journal ownership before cleanup, the non-extending deadlines, and credential lifetime. Opaque API keys are scoped by independently confirmed owner provenance and digest binding. The key format alone does not establish project ownership. Hosted gateway behavior, session invalidation, cold recovery and conditional deletion are unverified. Reverting the PR restores the offline C0 baseline.
 
-Review target is `im-tio`. Review verdict is pending. An exact-head approval and separate owner merge permission are required. Gate 3 requires its own owner authorization, review-to-merged-tree equivalence, fresh config readback and a new per-run authorization.
+`im-tio` formally approved exact HEAD `b78fd38e51a886749fd983fd3efd3705fb6fa060`. Both P2 findings had independent technical acceptance and were resolved before the owner-authorized protected merge. [Technical PASS](https://github.com/im-tnyx/Tio-Workspace/pull/53#pullrequestreview-6098421696) · [Formal approval](https://github.com/im-tnyx/Tio-Workspace/pull/53#pullrequestreview-6098437367)
 
 ### P2 credential lifetime remediation
 
@@ -39,7 +39,7 @@ The regression tests exercise Node HTTPS serialization over an in-memory socket,
 
 [PR #53 parser finding](https://github.com/im-tnyx/Tio-Workspace/pull/53#discussion_r4727334818) concerns ambiguous raw JSON accepted as user-absence evidence. `temp-auth-response-json.mjs` applies fatal UTF-8 decoding and checks decoded member names for uniqueness in every object, including objects nested in arrays. The raw HTTPS boundary retains the 64 KiB cap. The scanner bounds nesting at 64 containers before native JSON materialization. Syntax and ambiguity errors reject the response before the existing absence classifier. The send path treats the rejection as a failed response and still wipes request-owned buffers.
 
-`temp-auth-launcher.mjs` includes the parser in the runtime manifest. The PR records the exact remediation HEAD, independently recomputed committed runtime digest, and verification evidence. Parser review remains pending on that HEAD.
+`temp-auth-launcher.mjs` includes the parser in the runtime manifest. The PR and technical review record the exact remediation HEAD, independently recomputed committed runtime digest, and verification evidence.
 
 ### Gate 3 prerequisites
 
@@ -54,3 +54,9 @@ The regression tests exercise Node HTTPS serialization over an in-memory socket,
 - The required App-owned check is `Commit attribution guard`. Its GitHub result and the supplemental parity/security results belong to the exact PR HEAD.
 
 Hosted verification **0/18** · Atomic conditional deletion **UNVERIFIED** · LIVE **BLOCKED** · Production Real Auth **STRICT NO-GO**.
+
+## Merged closeout
+
+- [PR #53](https://github.com/im-tnyx/Tio-Workspace/pull/53) squash merged as `0781a9e70840b686daaa34c4da733461214868f8` after separate written owner authorization. All six pre-merge checks passed, including App-owned guard `5032971`. Approved and merged Git tree `5a5a5528d9ddbb20c982fe610274c43ff2e059cf` matched. Merged 12-file raw-byte SHA-256 `8262d08316f6e367da39d92616a52ffd15e0fa74da42af21be38f3980a7c0979` matched. Local `main` was fast-forwarded.
+- All four post-merge workflows passed. [Security 591/591](https://github.com/im-tnyx/Tio-Workspace/actions/runs/46156214928) · [PostgreSQL 18/18](https://github.com/im-tnyx/Tio-Workspace/actions/runs/46156214996) · [Attribution 142/142 and integrity 14/14](https://github.com/im-tnyx/Tio-Workspace/actions/runs/46156214962) · [Main audit](https://github.com/im-tnyx/Tio-Workspace/actions/runs/46156214938)
+- Follow-up [Gate 3A](../../tasks/auth/local-20261128-task06i-b1-h6-c1-gate3a-launcher.md) has a separate offline implementation authorization.
