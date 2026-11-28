@@ -268,10 +268,14 @@ function nativeClock(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let now = 0;
   t.mock.method(performance, 'now', () => now);
-  return ms => {
+  const advance = ms => {
     now += ms;
     t.mock.timers.tick(ms);
   };
+  advance.stall = ms => {
+    now += ms;
+  };
+  return advance;
 }
 
 test('C1 spaces actual sends under unequal TLS delays even with spaced journal admissions', async t => {
@@ -371,6 +375,155 @@ test('C1 rechecks the receipt and original deadline after native pacing', async 
   assert.equal(expired.observation.writes + stale.observation.writes, 0);
   assertWiped(expired.observation.headers.apikey);
   assertWiped(stale.observation.headers.apikey);
+});
+
+test('C1 blocks send when synchronous receipt revalidation crosses the native request deadline before timeout fires', async t => {
+  const advance = nativeClock(t);
+  const pacer = createTempAuthNativeSendPacer();
+  const wire = recordingRequest();
+  const requestBody = JSON.stringify(create);
+  let rechecks = 0;
+  const pending = sendTempAuthRequest(credentialRequest(prepare(1, requestBody), {
+    requestBody,
+    pacer,
+    expiresAt: Date.now() + 60_000,
+    monotonicExpiresAt: 60_000,
+    assertReceiptCurrent() {
+      rechecks += 1;
+      advance.stall(600);
+    }
+  }), wire.open);
+  wire.outbound.emit('socket', wire.socket);
+  advance(9_711);
+  wire.socket.emit('secureConnect');
+  await assert.rejects(pending, { message: 'TEMP_AUTH_HTTPS_DEADLINE' });
+  assert.equal(performance.now(), 10_311);
+  assert.equal(rechecks, 1);
+  assert.equal(wire.observation.writes, 0);
+  assert.equal(wire.observation.body, undefined);
+  assert.deepEqual(wire.observation.sends, []);
+  assert.equal(wire.observation.destroyed, 1);
+  assert.equal(pacer.delay(), 0);
+  assertWiped(wire.observation.headers.apikey);
+
+  const lateSocket = new EventEmitter();
+  wire.outbound.emit('socket', lateSocket);
+  lateSocket.emit('secureConnect');
+  wire.socket.emit('secureConnect');
+  const lateResponse = rawProofResponse([Buffer.from('{"code":"user_not_found"}')]);
+  await wire.observation.respond(lateResponse);
+  assert.equal(lateResponse.destroyed, true);
+  assert.equal(wire.observation.writes, 0);
+  assert.equal(rechecks, 1);
+});
+
+test('C1 enforces the native request deadline before opening HTTPS', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let calls = 0;
+  t.mock.method(performance, 'now', () => (++calls <= 4 ? 0 : 10_000));
+  const wire = recordingRequest();
+  const options = credentialRequest(prepare(4), {
+    sessionBearer: 'inert.fixture.token',
+    expiresAt: Date.now() + 60_000,
+    monotonicExpiresAt: 60_000
+  });
+  await assert.rejects(sendTempAuthRequest(options, wire.open), { message: 'TEMP_AUTH_HTTPS_DEADLINE' });
+  assert.equal(wire.observation.opens, 0);
+  assert.equal(wire.observation.writes, 0);
+});
+
+test('C1 rejects when native request deadline timer expires during pacing while signed authorization remains valid', async t => {
+  const advance = nativeClock(t);
+  const pacer = createTempAuthNativeSendPacer();
+  const wire = recordingRequest();
+  let rechecks = 0;
+  const pending = sendTempAuthRequest(credentialRequest(prepare(4), {
+    sessionBearer: 'inert.fixture.token',
+    pacer,
+    expiresAt: Date.now() + 60_000,
+    monotonicExpiresAt: 60_000,
+    assertReceiptCurrent() { rechecks += 1; }
+  }), wire.open);
+  advance(9_500);
+  pacer.recordSend();
+  wire.outbound.emit('socket', wire.socket);
+  wire.socket.emit('secureConnect');
+  advance(500);
+  await assert.rejects(pending, { message: 'TEMP_AUTH_HTTPS_DEADLINE' });
+  advance(1_000);
+  assert.equal(wire.observation.writes, 0);
+  assert.equal(rechecks, 0);
+  assert.equal(wire.observation.destroyed, 1);
+  assertWiped(wire.observation.headers.apikey);
+  assertWiped(wire.observation.headers.authorization);
+});
+
+test('C1 rejects post-pacing send when native request deadline expires before timeout callback executes', async t => {
+  const advance = nativeClock(t);
+  const pacer = createTempAuthNativeSendPacer();
+  const wire = recordingRequest();
+  let rechecks = 0;
+  const pending = sendTempAuthRequest(credentialRequest(prepare(0), {
+    pacer,
+    expiresAt: Date.now() + 60_000,
+    monotonicExpiresAt: 60_000,
+    assertReceiptCurrent() { rechecks += 1; }
+  }), wire.open);
+  advance(8_999);
+  pacer.recordSend();
+  wire.outbound.emit('socket', wire.socket);
+  wire.socket.emit('secureConnect');
+  advance.stall(1);
+  advance(1_000);
+  await assert.rejects(pending, { message: 'TEMP_AUTH_HTTPS_DEADLINE' });
+  assert.equal(wire.observation.writes, 0);
+  assert.equal(rechecks, 0);
+  assert.equal(wire.observation.destroyed, 1);
+  assertWiped(wire.observation.headers.apikey);
+});
+
+test('C1 rejects response processing when native request deadline timer fires mid-stream', async t => {
+  const advance = nativeClock(t);
+  const wire = recordingRequest();
+  const pending = sendTempAuthRequest(credentialRequest(prepare(0), {
+    expiresAt: Date.now() + 60_000,
+    monotonicExpiresAt: 60_000
+  }), wire.open);
+  wire.outbound.emit('socket', wire.socket);
+  wire.socket.emit('secureConnect');
+  assert.equal(wire.observation.writes, 1);
+  const stalledStream = new PassThrough();
+  stalledStream.statusCode = 200;
+  const stalledDone = wire.observation.respond(stalledStream);
+  stalledStream.write(Buffer.from('{"id":'));
+  advance(10_000);
+  await assert.rejects(pending, { message: 'TEMP_AUTH_HTTPS_DEADLINE' });
+  stalledStream.end();
+  await stalledDone;
+  assert.equal(wire.observation.destroyed, 1);
+  assertWiped(wire.observation.headers.apikey);
+});
+
+test('C1 rejects response processing when native request deadline passes before response acceptance', async t => {
+  const advance = nativeClock(t);
+  const wire = recordingRequest();
+  const pending = sendTempAuthRequest(credentialRequest(prepare(0), {
+    expiresAt: Date.now() + 60_000,
+    monotonicExpiresAt: 60_000
+  }), wire.open);
+  wire.outbound.emit('socket', wire.socket);
+  wire.socket.emit('secureConnect');
+  advance(9_500);
+  const lateStream = Object.assign(Readable.from((async function* () {
+    yield Buffer.from('{"code":');
+    advance.stall(600);
+    yield Buffer.from('"user_not_found"}');
+  })()), { statusCode: 404 });
+  await wire.observation.respond(lateStream);
+  await assert.rejects(pending, { message: 'TEMP_AUTH_HTTPS_DEADLINE' });
+  assert.equal(lateStream.destroyed, true);
+  assert.equal(wire.observation.destroyed, 1);
+  assertWiped(wire.observation.headers.apikey);
 });
 
 test('C1 aborts an already sent request without hiding the send or retaining buffers', async () => {
