@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 
 const MAX_SECRET_BYTES = 512;
 const KEY_KINDS = Object.freeze({ publishable: 'sb_publishable_', secret: 'sb_secret_' });
+const OPERATOR_KEY_LEASES = new WeakMap();
 
 function readMaskedLine(input, output, kind) {
   if (!input.isTTY || typeof input.setRawMode !== 'function' || input.isRaw ||
@@ -71,18 +72,50 @@ function isOpaqueKey(bytes, kind) {
     (value >= 48 && value <= 57) || (value >= 65 && value <= 90) || (value >= 97 && value <= 122));
 }
 
-/** Verifies signed, operator-reviewed key bindings without retaining raw keys or exposing a dispatch capability. */
+async function readVerifiedKey(expected, input, output, kind) {
+  const bytes = await readMaskedLine(input, output, kind);
+  try {
+    const actual = createHash('sha256').update(bytes).digest();
+    const pinned = Buffer.from(expected[kind], 'hex');
+    if (!isOpaqueKey(bytes, kind) || pinned.length !== actual.length || !timingSafeEqual(pinned, actual)) {
+      throw new Error('TEMP_AUTH_OPERATOR_KEY_BINDING_MISMATCH');
+    }
+    return bytes;
+  } catch (error) {
+    bytes.fill(0);
+    throw error;
+  }
+}
+
+/** The offline receipt path never retains raw API keys. */
 export async function verifyTempAuthOperatorInput(expected, input = process.stdin, output = process.stderr) {
   for (const kind of Object.keys(KEY_KINDS)) {
-    const bytes = await readMaskedLine(input, output, kind);
-    try {
-      const actual = createHash('sha256').update(bytes).digest();
-      const pinned = Buffer.from(expected[kind], 'hex');
-      if (!isOpaqueKey(bytes, kind) || pinned.length !== actual.length || !timingSafeEqual(pinned, actual)) {
-        throw new Error('TEMP_AUTH_OPERATOR_KEY_BINDING_MISMATCH');
-      }
-    } finally {
+    const bytes = await readVerifiedKey(expected, input, output, kind);
+    bytes.fill(0);
+  }
+}
+
+/** A scoped key lease never returns credentials and wipes owned bytes even on partial failure. */
+export async function withTempAuthOperatorKeys(expected, operation, input = process.stdin, output = process.stderr) {
+  const lease = Object.freeze(Object.create(null));
+  const keys = new Map();
+  try {
+    for (const kind of Object.keys(KEY_KINDS)) {
+      keys.set(kind, await readVerifiedKey(expected, input, output, kind));
+    }
+    OPERATOR_KEY_LEASES.set(lease, keys);
+    return await operation(lease);
+  } finally {
+    OPERATOR_KEY_LEASES.delete(lease);
+    for (const bytes of keys.values()) {
       bytes.fill(0);
     }
+    keys.clear();
   }
+}
+
+export function useTempAuthOperatorKey(lease, kind, consume) {
+  const bytes = OPERATOR_KEY_LEASES.get(lease)?.get(kind);
+  if (!bytes) throw new Error('TEMP_AUTH_KEY_LEASE_UNAVAILABLE');
+  return consume(bytes);
 }
