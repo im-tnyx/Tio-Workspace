@@ -1,6 +1,7 @@
 import { request } from 'node:https';
 import { TEMP_AUTH_ORIGIN, assertTempAuthRequest, assertTempAuthResponse, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { useTempAuthOperatorKey } from './temp-auth-operator-credentials.mjs';
+import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
 
 const HISTORICAL_HEAD = '91e16b73cec9829e04cdac3cb0155b926f549737';
 const HISTORICAL_DIGEST = '38f1f697dad9026c7d5a588376bddfe503a21477a7833c582c60575be943f6a4';
@@ -113,7 +114,7 @@ export async function readTempAuthHostedResponse(prepared, response) {
     }
     const bytes = Buffer.concat(chunks);
     let body = null;
-    try { body = bytes.length === 0 ? null : JSON.parse(bytes.toString('utf8')); }
+    try { body = bytes.length === 0 ? null : parseTempAuthResponseJson(bytes); }
     finally { bytes.fill(0); }
     const ok = status < 300;
     assertTempAuthResponse(prepared.options.method, TEMP_AUTH_ORIGIN + prepared.options.path, { status, ok, body });

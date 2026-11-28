@@ -100,6 +100,81 @@ test('C1 rejects redirects and unproven or oversized responses from in-memory st
   assert.ok(oversized.every(value => value === 0));
 });
 
+function rawProofResponse(chunks) {
+  return Object.assign(Readable.from(chunks), { statusCode: 404 });
+}
+
+test('C1 rejects duplicate proof fields before classifying user absence', async () => {
+  for (const raw of [
+    '{"code":"fixture_error","code":"user_not_found"}',
+    '{"error_code":"fixture_error","error_code":"user_not_found"}',
+    '{"code":"user_not_found","code":"user_not_found"}'
+  ]) {
+    const bytes = Buffer.from(raw);
+    await assert.rejects(readTempAuthHostedResponse(prepare(0), rawProofResponse([bytes])),
+      /TEMP_AUTH_HTTPS_JSON_DUPLICATE_MEMBER/);
+    assertWiped(bytes);
+  }
+});
+
+test('C1 rejects escaped-equivalent and nested duplicate member names', async () => {
+  for (const raw of [
+    '{"co\\u0064e":"fixture_error","code":"user_not_found"}',
+    '{"code":"user_not_found","meta":[{"owner":1,"ow\\u006eer":2}]}',
+    '{"code":"user_not_found","meta":{"😀":true,"\\ud83d\\ude00":false}}'
+  ]) {
+    await assert.rejects(readTempAuthHostedResponse(prepare(0), rawProofResponse([Buffer.from(raw)])),
+      /TEMP_AUTH_HTTPS_JSON_DUPLICATE_MEMBER/);
+  }
+});
+
+test('C1 rejects malformed JSON and malformed UTF-8 even outside proof fields', async () => {
+  for (const raw of [
+    '{"code":"user_not_found",}',
+    '{"code":"user_not_found","meta":[01]}',
+    '{"code":"user_not_found","message":"bad\\u00gg"}',
+    '{"code":"user_not_found","message":"unfinished',
+    '{"code":"user_not_found"}null'
+  ]) {
+    await assert.rejects(readTempAuthHostedResponse(prepare(0), rawProofResponse([Buffer.from(raw)])),
+      /TEMP_AUTH_HTTPS_INVALID_JSON/);
+  }
+  const chunks = [Buffer.from('{"code":"user_not_found","message":"'), Buffer.of(0xe2),
+    Buffer.of(0x82), Buffer.from('"}')];
+  await assert.rejects(readTempAuthHostedResponse(prepare(0), rawProofResponse(chunks)),
+    /TEMP_AUTH_HTTPS_INVALID_UTF8/);
+  for (const bytes of chunks) assertWiped(bytes);
+});
+
+test('C1 accepts an unambiguous absence proof and keeps conflicting distinct codes blocked', async () => {
+  const raw = '{"co\\u0064e":"user_not_found","meta":[{"name":"one"},{"name":" café \\"code\\":"}]}';
+  const bytes = Buffer.from(raw);
+  const split = bytes.indexOf(0xc3) + 1;
+  const found = await readTempAuthHostedResponse(prepare(0), rawProofResponse([
+    bytes.subarray(0, split), bytes.subarray(split)
+  ]));
+  assert.equal(found.status, 404);
+  assert.deepEqual(await found.json(), {
+    code: 'user_not_found', meta: [{ name: 'one' }, { name: ' café "code":' }]
+  });
+  const conflict = Buffer.from('{"error_code":"fixture_error","code":"user_not_found"}');
+  await assert.rejects(readTempAuthHostedResponse(prepare(0), rawProofResponse([conflict])),
+    /TEMP_AUTH_USER_ABSENCE_UNPROVEN/);
+});
+
+test('C1 bounds parser depth before classification and accepts the exact response byte ceiling', async () => {
+  const nested = depth => Buffer.from('{"code":"user_not_found","meta":' +
+    '['.repeat(depth) + 'null' + ']'.repeat(depth) + '}');
+  assert.equal((await readTempAuthHostedResponse(prepare(0), rawProofResponse([nested(63)]))).status, 404);
+  await assert.rejects(readTempAuthHostedResponse(prepare(0), rawProofResponse([nested(64)])),
+    /TEMP_AUTH_HTTPS_JSON_DEPTH_LIMIT/);
+  const json = '{"code":"user_not_found"}';
+  const maximum = Buffer.from(json.padEnd(65_536, ' '));
+  const response = await readTempAuthHostedResponse(prepare(0), rawProofResponse([maximum]));
+  assert.deepEqual(await response.json(), { code: 'user_not_found' });
+  assertWiped(maximum);
+});
+
 function credentialRequest(prepared, overrides = {}) {
   return {
     prepared, key: Buffer.from('inert-http-fixture-key'), expiresAt: Date.now() + 60_000,
@@ -205,6 +280,18 @@ test('C1 rejects a redirect without retry and wipes the key and request body', a
   assertWiped(observation.body);
   assert.equal(observation.opens, 1);
   assert.equal(observation.writes, 1);
+  assert.equal(observation.destroyed, 1);
+});
+
+test('C1 treats ambiguous response proof as a failed request and wipes its key', async () => {
+  const { observation, outbound, socket, open } = recordingRequest();
+  const pending = sendTempAuthRequest(credentialRequest(prepare(0)), open);
+  outbound.emit('socket', socket);
+  socket.emit('secureConnect');
+  await observation.respond(rawProofResponse([Buffer.from('{"code":"fixture_error","code":"user_not_found"}')]));
+  await assert.rejects(pending, /TEMP_AUTH_HTTPS_RESPONSE_REJECTED/);
+  assertWiped(observation.headers.apikey);
+  assert.equal(observation.opens, 1);
   assert.equal(observation.destroyed, 1);
 });
 

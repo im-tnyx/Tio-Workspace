@@ -33,7 +33,13 @@ Review target is `im-tio`. Review verdict is pending. An exact-head approval and
 
 [PR #53 finding](https://github.com/im-tnyx/Tio-Workspace/pull/53#discussion_r4727232598) flagged an immutable API-key copy at the reviewed HEAD `932ab774e75280c9696fb793633d9ca16d705fb7`. The transport passes a request-owned key buffer into Node HTTPS. It also builds the optional Bearer header and outgoing body in mutable buffers. The request wipes these buffers on success, timeout, redirect rejection and failure. The operator key lease owns a separate buffer and clears it when the lease closes. Node HTTP serialization, TLS and the existing source strings have their own lifetimes. The implementation establishes buffer cleanup within the adapter.
 
-The regression tests exercise Node HTTPS serialization over an in-memory socket, then exercise timeout with a late TLS event, redirect and request errors with inert request handlers. The review thread remains open pending independent verification by `im-tio` on the exact remediation HEAD. The PR records that HEAD and its committed runtime digest.
+The regression tests exercise Node HTTPS serialization over an in-memory socket, then exercise timeout with a late TLS event, redirect and request errors with inert request handlers. [Independent review](https://github.com/im-tnyx/Tio-Workspace/pull/53#pullrequestreview-6098269014) accepted this correction at exact HEAD `6dd39aac198cbd0f83bafe50f1a21d66c95f6af8` and raised the separate parser finding below.
+
+### P2 response parser remediation
+
+[PR #53 parser finding](https://github.com/im-tnyx/Tio-Workspace/pull/53#discussion_r4727334818) concerns ambiguous raw JSON accepted as user-absence evidence. `temp-auth-response-json.mjs` applies fatal UTF-8 decoding and checks decoded member names for uniqueness in every object, including objects nested in arrays. The raw HTTPS boundary retains the 64 KiB cap. The scanner bounds nesting at 64 containers before native JSON materialization. Syntax and ambiguity errors reject the response before the existing absence classifier. The send path treats the rejection as a failed response and still wipes request-owned buffers.
+
+`temp-auth-launcher.mjs` includes the parser in the runtime manifest. The PR records the exact remediation HEAD, independently recomputed committed runtime digest, and verification evidence. Parser review remains pending on that HEAD.
 
 ### Gate 3 prerequisites
 
