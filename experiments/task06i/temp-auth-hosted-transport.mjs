@@ -1,4 +1,7 @@
+import { addAbortListener } from 'node:events';
 import { request } from 'node:https';
+import { REQUEST_INTERVAL_MS } from './offline-recovery-journal.mjs';
+import { assertRunRequestNotAborted } from './run-request-budget.mjs';
 import { TEMP_AUTH_ORIGIN, assertTempAuthRequest, assertTempAuthResponse, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { useTempAuthOperatorKey } from './temp-auth-operator-credentials.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
@@ -7,6 +10,18 @@ import { consumeTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
 const TEMP_HOST = new URL(TEMP_AUTH_ORIGIN).hostname;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
+
+export function createTempAuthNativeSendPacer() {
+  let lastSend = -Infinity;
+  return Object.freeze({
+    delay() { return Math.max(0, lastSend + REQUEST_INTERVAL_MS - performance.now()); },
+    recordSend() { lastSend = performance.now(); }
+  });
+}
+
+const nativePacer = createTempAuthNativeSendPacer();
+
+const abortError = () => new DOMException('TEMP_AUTH_HTTPS_ABORTED', 'AbortError');
 
 export function assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt) {
   if (!Number.isSafeInteger(expiresAt) || !Number.isFinite(monotonicExpiresAt) ||
@@ -70,12 +85,19 @@ export function createTempAuthDispatchSequence(seedUserId, expiresAt, monotonicE
 }
 
 export async function dispatchTempAuthHostedRequest({ authority }) {
-  const { seed, method, url, body, keyLease, sessionBearer, expiresAt, monotonicExpiresAt } =
-    consumeTempAuthLiveDispatch(authority);
+  const {
+    seed, method, url, body, keyLease, sessionBearer, expiresAt, monotonicExpiresAt, signal,
+    assertReceiptCurrent: assertDispatchReceiptCurrent
+  } = consumeTempAuthLiveDispatch(authority);
   const prepared = prepareTempAuthHostedRequest(seed, method, url, body);
   assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
   return useTempAuthOperatorKey(keyLease, prepared.keyKind, key => sendTempAuthRequest({
-    prepared, key, sessionBearer, requestBody: body, expiresAt, monotonicExpiresAt
+    prepared, key, sessionBearer, requestBody: body, expiresAt, monotonicExpiresAt,
+    signal, pacer: nativePacer,
+    assertReceiptCurrent() {
+      assertDispatchReceiptCurrent();
+      useTempAuthOperatorKey(keyLease, prepared.keyKind, () => {});
+    }
   }, (headers, onResponse) => request({ ...prepared.options, headers }, onResponse)));
 }
 
@@ -107,8 +129,9 @@ export async function readTempAuthHostedResponse(prepared, response) {
 // The opener receives only headers and the response handler. Native HTTPS is
 // bound to the pinned destination by the gated caller above.
 export async function sendTempAuthRequest({
-  prepared, key, sessionBearer, requestBody, expiresAt, monotonicExpiresAt
+  prepared, key, sessionBearer, requestBody, expiresAt, monotonicExpiresAt, signal, assertReceiptCurrent, pacer
 }, openRequest) {
+  assertRunRequestNotAborted(signal);
   if (prepared.usesSession) {
     if (typeof sessionBearer !== 'string' || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(sessionBearer) ||
         sessionBearer.length > 16 * 1024) throw new Error('TEMP_AUTH_SESSION_PROVENANCE_UNVERIFIED');
@@ -139,20 +162,61 @@ export async function sendTempAuthRequest({
     assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
     return await new Promise((resolve, reject) => {
       let outbound;
+      let socket;
+      let pacingTimer;
+      let subscription;
       let settled = false;
       const timer = setTimeout(() => finish('TEMP_AUTH_HTTPS_DEADLINE'), Math.max(1, Math.floor(remaining)));
-      function finish(errorCode, response) {
+      function finish(error, response) {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (errorCode) {
-          reject(new Error(errorCode));
+        clearTimeout(pacingTimer);
+        subscription?.[Symbol.dispose]();
+        outbound?.removeListener('socket', onSocket);
+        socket?.removeListener('secureConnect', sendWhenReady);
+        if (error) {
+          reject(typeof error === 'string' ? new Error(error) : error);
           outbound?.destroy();
         } else {
           resolve(response);
         }
       }
+      function sendWhenReady() {
+        if (settled) return;
+        try {
+          assertRunRequestNotAborted(signal);
+          assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
+          const delay = pacer?.delay() ?? 0;
+          if (delay > 0) {
+            pacingTimer = setTimeout(sendWhenReady, Math.ceil(delay));
+            return;
+          }
+          assertReceiptCurrent?.();
+          assertRunRequestNotAborted(signal);
+          assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
+        } catch (error) {
+          finish(error?.name === 'AbortError' ? abortError() : 'TEMP_AUTH_HTTPS_SEND_NOT_AUTHORIZED');
+          return;
+        }
+        try {
+          outbound.end(body);
+        } catch {
+          finish('TEMP_AUTH_HTTPS_REQUEST_FAILED');
+        } finally {
+          // Record from the end of the synchronous handoff, even if it threw
+          // after partial output. The journal records the earlier admission.
+          pacer?.recordSend();
+        }
+      }
+      function onSocket(connectedSocket) {
+        if (settled) return;
+        socket = connectedSocket;
+        socket.once('secureConnect', sendWhenReady);
+      }
       try {
+        if (signal) subscription = addAbortListener(signal, () => finish(abortError()));
+        assertRunRequestNotAborted(signal);
         outbound = openRequest(headers, async response => {
           if (settled) {
             response.destroy();
@@ -167,25 +231,10 @@ export async function sendTempAuthRequest({
           }
         });
         outbound.once('error', () => finish('TEMP_AUTH_HTTPS_REQUEST_FAILED'));
-        outbound.once('socket', socket => {
-          if (settled) return;
-          socket.once('secureConnect', () => {
-            if (settled) return;
-            try {
-              assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
-            } catch {
-              finish('TEMP_AUTH_HTTPS_DEADLINE');
-              return;
-            }
-            try {
-              outbound.end(body);
-            } catch {
-              finish('TEMP_AUTH_HTTPS_REQUEST_FAILED');
-            }
-          });
-        });
-      } catch {
-        finish('TEMP_AUTH_HTTPS_REQUEST_FAILED');
+        if (settled) outbound.destroy();
+        else outbound.once('socket', onSocket);
+      } catch (error) {
+        finish(error?.name === 'AbortError' ? abortError() : 'TEMP_AUTH_HTTPS_REQUEST_FAILED');
       }
     });
   } finally {

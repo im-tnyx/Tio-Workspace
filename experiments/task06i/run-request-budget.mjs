@@ -45,6 +45,11 @@ function abortError() {
   return error;
 }
 
+export function assertRunRequestNotAborted(rawSignal) {
+  const signal = trustedSignal(rawSignal);
+  if (signal && abortedGet.call(signal)) throw abortError();
+}
+
 // Error text/code is not dispatch provenance. Only this module can issue this
 // receipt, and a caller may consume it only for the exact bound run.
 export function isRunRequestAdmissionFailure(error, runId) {

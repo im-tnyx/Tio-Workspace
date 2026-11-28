@@ -9,6 +9,7 @@ import { runTempAuthLivePilot } from './hosted-probe-runner.mjs';
 import { readTempAuthRuntimeIdentity } from './temp-auth-launcher.mjs';
 import { TEMP_AUTH_PROJECT, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
+import { assertRunRequestNotAborted } from './run-request-budget.mjs';
 import { withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -205,12 +206,13 @@ function checkDispatch(run, ordinal, seed, method, url) {
         attempt.operationHash !== seed.operationHash))) throw fail('DISPATCH_SCOPE');
 }
 
-export function issueTempAuthLiveDispatch(capability, ordinal, seed, method, url, body, sessionBearer) {
+export function issueTempAuthLiveDispatch(capability, ordinal, seed, method, url, body, sessionBearer, signal) {
   const run = liveRuns.get(capability);
   if (!run || run.lastOrdinal + 1 !== ordinal) throw fail('BLOCKED');
+  assertRunRequestNotAborted(signal);
   checkDispatch(run, ordinal, seed, method, url);
   run.lastOrdinal = ordinal;
-  return dispatchReceipts.issue({ capability, ordinal, seed, method, url, body, sessionBearer });
+  return dispatchReceipts.issue({ capability, ordinal, seed, method, url, body, sessionBearer, signal });
 }
 
 export function consumeTempAuthLiveDispatch(receipt, mode = 'https') {
@@ -218,9 +220,16 @@ export function consumeTempAuthLiveDispatch(receipt, mode = 'https') {
   const run = liveRuns.get(entry.capability);
   if (!run || entry.ordinal !== run.lastOrdinal ||
       mode !== (run.fixtureFault === null ? 'https' : 'inert')) throw fail('BLOCKED');
-  checkDispatch(run, entry.ordinal, entry.seed, entry.method, entry.url);
+  function assertReceiptCurrent() {
+    if (liveRuns.get(entry.capability) !== run || entry.ordinal !== run.lastOrdinal) throw fail('BLOCKED');
+    assertRunRequestNotAborted(entry.signal);
+    checkDispatch(run, entry.ordinal, entry.seed, entry.method, entry.url);
+    assertRunRequestNotAborted(entry.signal);
+  }
+  assertReceiptCurrent();
   run.dispatched += 1;
-  return { ...entry, keyLease: run.keyLease, expiresAt: run.expiresAt, monotonicExpiresAt: run.monotonicExpiresAt };
+  return { ...entry, keyLease: run.keyLease, expiresAt: run.expiresAt, monotonicExpiresAt: run.monotonicExpiresAt,
+    assertReceiptCurrent };
 }
 
 async function executeAdmittedRun(raw, trust, options) {

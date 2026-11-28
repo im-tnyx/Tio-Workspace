@@ -2311,7 +2311,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
         pilot.admitDispatch(method, urlStr, () => !pilot.live && seedCanDelete(pilot.seed.inventory, pilot.seed, ordinal));
         if (pilot.live) {
           const authority = issueTempAuthLiveDispatch(pilot.live, ordinal, pilot.seed, method, urlStr,
-            ownSchemaMeta(opts, 'body', null), pilotBearer);
+            ownSchemaMeta(opts, 'body', null), pilotBearer, signal);
           if (pilot.fixtureFault === null) {
             return observePilotResponse(method, urlStr, await dispatchTempAuthHostedRequest({ authority }));
           }

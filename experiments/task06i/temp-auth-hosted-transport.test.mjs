@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, getEventListeners } from 'node:events';
 import { Agent, request } from 'node:https';
 import { Duplex, PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
 import {
-  createTempAuthDispatchSequence, dispatchTempAuthHostedRequest,
+  createTempAuthDispatchSequence, createTempAuthNativeSendPacer, dispatchTempAuthHostedRequest,
   prepareTempAuthHostedRequest, readTempAuthHostedResponse, sendTempAuthRequest
 } from './temp-auth-hosted-transport.mjs';
 import { useTempAuthOperatorKey, withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
@@ -184,9 +184,10 @@ function credentialRequest(prepared, overrides = {}) {
 function recordingRequest() {
   const socket = new EventEmitter();
   const outbound = new EventEmitter();
-  const observation = { opens: 0, writes: 0, destroyed: 0 };
+  const observation = { opens: 0, writes: 0, destroyed: 0, sends: [] };
   outbound.end = body => {
     observation.writes += 1;
+    observation.sends.push(performance.now());
     observation.body = body;
   };
   outbound.destroy = () => { observation.destroyed += 1; };
@@ -261,6 +262,134 @@ test('C1 wipes request credentials on timeout and never writes after late TLS co
   socket.emit('secureConnect');
   assert.equal(observation.writes, 0);
   assert.equal(observation.destroyed, 1);
+});
+
+function nativeClock(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  return ms => {
+    now += ms;
+    t.mock.timers.tick(ms);
+  };
+}
+
+test('C1 spaces actual sends under unequal TLS delays even with spaced journal admissions', async t => {
+  const advance = nativeClock(t);
+  const pacer = createTempAuthNativeSendPacer();
+  const first = recordingRequest();
+  const second = recordingRequest();
+  const options = credentialRequest(prepare(0), { pacer });
+  let rechecks = 0;
+  const firstResponse = sendTempAuthRequest(options, first.open);
+  first.outbound.emit('socket', first.socket);
+  advance(700);
+  first.socket.emit('secureConnect');
+  await first.observation.respond(rawProofResponse([Buffer.from('{"code":"user_not_found"}')]));
+  await firstResponse;
+
+  // Journal admission #2 is one second after #1, but TLS takes only 30 ms.
+  advance(300);
+  const secondResponse = sendTempAuthRequest({ ...options, assertReceiptCurrent: () => { rechecks += 1; } }, second.open);
+  second.outbound.emit('socket', second.socket);
+  advance(30);
+  second.socket.emit('secureConnect');
+  assert.deepEqual(first.observation.sends, [700]);
+  assert.deepEqual(second.observation.sends, []);
+  advance(669);
+  assert.equal(second.observation.writes, 0);
+  assert.equal(rechecks, 0);
+  advance(1);
+  assert.deepEqual(second.observation.sends, [1700]);
+  assert.equal(second.observation.sends[0] - first.observation.sends[0], 1_000);
+  assert.equal(rechecks, 1);
+  await second.observation.respond(rawProofResponse([Buffer.from('{"code":"user_not_found"}')]));
+  await secondResponse;
+});
+
+test('C1 rejects pre-aborted signals before opening and cancels a pending TLS connection', async () => {
+  const controller = new AbortController();
+  const pendingWire = recordingRequest();
+  const options = credentialRequest(prepare(4), { signal: controller.signal, sessionBearer: 'inert.fixture.token' });
+  const pending = sendTempAuthRequest(options, pendingWire.open);
+  pendingWire.outbound.emit('socket', pendingWire.socket);
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 1);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  pendingWire.socket.emit('secureConnect');
+  assert.equal(pendingWire.observation.writes, 0);
+  assert.equal(pendingWire.observation.destroyed, 1);
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+  assertWiped(pendingWire.observation.headers.apikey);
+  assertWiped(pendingWire.observation.headers.authorization);
+  const unopened = recordingRequest();
+  await assert.rejects(sendTempAuthRequest(options, unopened.open), { name: 'AbortError' });
+  assert.equal(unopened.observation.opens, 0);
+});
+
+test('C1 cancels the native pacing wait without sending or renewing the receipt', async t => {
+  const advance = nativeClock(t);
+  const pacer = createTempAuthNativeSendPacer();
+  pacer.recordSend();
+  const controller = new AbortController();
+  const wire = recordingRequest();
+  let rechecks = 0;
+  const options = credentialRequest(prepare(0), { pacer, signal: controller.signal,
+    assertReceiptCurrent: () => { rechecks += 1; } });
+  const pending = sendTempAuthRequest(options, wire.open);
+  wire.outbound.emit('socket', wire.socket);
+  wire.socket.emit('secureConnect');
+  advance(500);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  advance(1000);
+  assert.deepEqual(wire.observation.sends, []);
+  assert.equal(wire.observation.destroyed, 1);
+  assert.equal(rechecks, 0);
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+  assertWiped(wire.observation.headers.apikey);
+});
+
+test('C1 rechecks the receipt and original deadline after native pacing', async t => {
+  const advance = nativeClock(t);
+  const pacer = createTempAuthNativeSendPacer();
+  pacer.recordSend();
+  const expired = recordingRequest();
+  const stale = recordingRequest();
+  const expiry = sendTempAuthRequest(credentialRequest(prepare(0), { pacer, monotonicExpiresAt: 500 }), expired.open);
+  const recheck = sendTempAuthRequest(credentialRequest(prepare(0), {
+    pacer, assertReceiptCurrent: () => { throw new Error('fixture receipt no longer pending'); }
+  }), stale.open);
+  expired.outbound.emit('socket', expired.socket);
+  stale.outbound.emit('socket', stale.socket);
+  expired.socket.emit('secureConnect');
+  stale.socket.emit('secureConnect');
+  advance(500);
+  await assert.rejects(expiry, /TEMP_AUTH_HTTPS_DEADLINE/);
+  advance(500);
+  await assert.rejects(recheck, /TEMP_AUTH_HTTPS_SEND_NOT_AUTHORIZED/);
+  assert.equal(expired.observation.writes + stale.observation.writes, 0);
+  assertWiped(expired.observation.headers.apikey);
+  assertWiped(stale.observation.headers.apikey);
+});
+
+test('C1 aborts an already sent request without hiding the send or retaining buffers', async () => {
+  const controller = new AbortController();
+  const wire = recordingRequest();
+  const requestBody = JSON.stringify(create);
+  const pending = sendTempAuthRequest(credentialRequest(prepare(1, requestBody), {
+    requestBody, signal: controller.signal
+  }), wire.open);
+  wire.outbound.emit('socket', wire.socket);
+  wire.socket.emit('secureConnect');
+  assert.equal(wire.observation.writes, 1);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(wire.observation.writes, 1);
+  assert.equal(wire.observation.destroyed, 1);
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+  assertWiped(wire.observation.headers.apikey);
+  assertWiped(wire.observation.body);
 });
 
 test('C1 rejects a redirect without retry and wipes the key and request body', async () => {
