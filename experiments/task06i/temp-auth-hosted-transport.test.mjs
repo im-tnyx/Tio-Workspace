@@ -5,12 +5,11 @@ import { Agent, request } from 'node:https';
 import { Duplex, PassThrough, Readable } from 'node:stream';
 import { test } from 'node:test';
 import {
-  assertTempAuthHostedRuntime, createTempAuthDispatchSequence, dispatchTempAuthHostedRequest,
+  createTempAuthDispatchSequence, dispatchTempAuthHostedRequest,
   prepareTempAuthHostedRequest, readTempAuthHostedResponse, sendTempAuthRequest
 } from './temp-auth-hosted-transport.mjs';
 import { useTempAuthOperatorKey, withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
 import { TEMP_AUTH_ORIGIN, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
-import { readTempAuthRuntimeIdentity } from './temp-auth-launcher.mjs';
 
 const seed = Object.freeze({
   userId: 'bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb',
@@ -316,21 +315,10 @@ test('C1 wipes request credentials when opening or sending fails and sanitizes t
   assert.equal(observation.destroyed, 1);
 });
 
-test('C1 refuses historical runtime receipts and the current matched runtime still cannot reach the wire', async () => {
-  const runtime = readTempAuthRuntimeIdentity();
-  const reviewed = { reviewedHead: runtime.runtimeHead, reviewedDigest: runtime.runtimeDigest };
-  assert.doesNotThrow(() => assertTempAuthHostedRuntime(runtime, reviewed));
-  for (const historical of [
-    { ...runtime, runtimeHead: '91e16b73cec9829e04cdac3cb0155b926f549737' },
-    { ...runtime, runtimeDigest: '38f1f697dad9026c7d5a588376bddfe503a21477a7833c582c60575be943f6a4' }
-  ]) {
-    await assert.rejects(dispatchTempAuthHostedRequest({ runtime: historical,
-      reviewed: { reviewedHead: historical.runtimeHead, reviewedDigest: historical.runtimeDigest } }), /HISTORICAL_RUNTIME/);
-  }
-  await assert.rejects(dispatchTempAuthHostedRequest({ runtime, reviewed: { ...reviewed, reviewedDigest: 'a'.repeat(64) } }),
-    /IDENTITY_MISMATCH/);
+test('C1 native HTTPS rejects missing or fabricated dispatch receipts before reaching the wire', async () => {
+  await assert.rejects(dispatchTempAuthHostedRequest({}), /LIVE_BLOCKED/);
   const authority = new Proxy({}, { get: () => assert.fail('Authority dereferenced before Gate 3') });
-  await assert.rejects(dispatchTempAuthHostedRequest({ runtime, reviewed, authority }), /LIVE_BLOCKED/);
+  await assert.rejects(dispatchTempAuthHostedRequest({ authority }), /LIVE_BLOCKED/);
 });
 
 test('C1 opaque key lease rejects forged handles and wipes both masked buffers on failure', async () => {

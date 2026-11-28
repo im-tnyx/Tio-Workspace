@@ -2,7 +2,9 @@ import { registerConditionalStorageFixtureTransport, getConditionalStorageFixtur
 import { admitInventoryEffects, snapshotInventoryEffectData, snapshotDirectInventoryInput } from './inventory-effect-admission.mjs';
 import { validateSessionRevocationEvidence } from './session-revocation-evidence.mjs';
 import { assertTempAuthResponse, TEMP_AUTH_ORIGIN } from './temp-auth-pilot-contract.mjs';
-import { createTempAuthDispatchSequence, prepareTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
+import { createTempAuthDispatchSequence, dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
+import { consumeTempAuthLiveDispatch, inspectTempAuthLiveRun, issueTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
+import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 // Hosted Probe Runner Specification & Harness for Task 06I-B1-H0-R2
 // Prepares the opt-in, fail-closed hosted test runner for future authorized testing.
 // Enforces strict safety gates:
@@ -2087,6 +2089,33 @@ function validateDispatcherFixtureTiming(spec) {
  * Accepts zero arbitrary user callbacks and executes inside runWithBlockedRealFetch.
  */
 const TEMP_AUTH_FIXTURE_SCOPE = new WeakMap();
+const TEMP_AUTH_LIVE_TRANSPORTS = new WeakMap();
+const TEMP_AUTH_LIVE_CONTEXT = new AsyncLocalStorage();
+
+export async function runTempAuthLivePilot(live) {
+  const { journal, expiresAt, monotonicExpiresAt, fixtureFault } = inspectTempAuthLiveRun(live);
+  const projectRef = HARDCODED_TEMP_REF;
+  const inventory = new TestRunInventory(journal.runId);
+  const plan = reserveRunCreatedSeed({ inventory, projectRef });
+  const seed = SEED_PLANS.get(plan);
+  const scope = Object.freeze(Object.create(null));
+  TEMP_AUTH_FIXTURE_SCOPE.set(scope, { seed, expiresAt, monotonicExpiresAt, live, fixtureFault,
+    admitDispatch: createTempAuthDispatchSequence(plan.userId, expiresAt, monotonicExpiresAt) });
+  const fixture = fixtureFault === null ? { requestBudgetMode: 'standard' } : createTempAuthPilotFixture(seed, fixtureFault);
+  const transport = createDeterministicFixtureTransport(fixture, scope);
+  TEMP_AUTH_LIVE_TRANSPORTS.set(transport, live);
+  return TEMP_AUTH_LIVE_CONTEXT.run(live, async () => {
+    // The shared proof engine uses placeholders. Only the native adapter
+    // receives the opaque credentials from the masked lease.
+    const keys = { anonKey: createMockProjectKey(projectRef, 'anon'), serviceRoleKey: createMockProjectKey(projectRef, 'service_role') };
+    const adminClient = createHostedAdminClient({ projectRef, runId: journal.runId, fetchFn: transport, ...keys });
+    await provisionRunCreatedSeed({ plan, inventory, adminClient });
+    const outcome = await runOfflineProbeSimulation({ projectRef, runId: journal.runId, inventory, adminClient,
+      offlineDispatcher: createRunCreatedSeedDispatcher({ inventory, fetchFn: transport, ...keys }),
+      testEmail: plan.email, selectedProbeIds: ['HOOK-01', 'SESSION-01'], timing: { mode: 'standard' }, probeTimeoutMs: 30_000 });
+    return outcome.status === 'COMPLETED' && journal.report().consumed === 8;
+  });
+}
 
 export function createTempAuthPilotFixtureTransport(rawOptions) {
   const { plan, fixture, expiresAt, monotonicExpiresAt } = recoveryOptions(rawOptions, ['plan', 'fixture', 'expiresAt', 'monotonicExpiresAt']);
@@ -2138,6 +2167,27 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
   });
 
   const calls = [];
+
+  async function observePilotResponse(method, url, response) {
+    const tokenExchange = url === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=password';
+    const identityAbsence = method === 'GET' && response.status === 404 && url.startsWith(TEMP_AUTH_ORIGIN + '/auth/v1/admin/users/');
+    const envelope = identityAbsence || (tokenExchange && response.status === 200)
+      ? await parseResponseEnvelope(response) : response;
+    const body = snapshotJwtRecord(envelope.body);
+    assertTempAuthResponse(method, url, { status: response.status, ok: response.ok, body });
+    if (tokenExchange && response.status === 200) {
+      const token = body?.access_token;
+      const claims = decodeOfflineJwtClaims(token);
+      if (claims?.sub === pilot.seed.userId && typeof claims.session_id === 'string' &&
+          validateUuid(claims.session_id) && claims.iss === TEMP_AUTH_ORIGIN + '/auth/v1' &&
+          Number.isSafeInteger(claims.iat) && Number.isSafeInteger(claims.exp) &&
+          claims.exp > claims.iat && claims.exp - claims.iat <= 300 &&
+          body?.user?.id === pilot.seed.userId) {
+        pilotSession = { id: claims.session_id, tokenDigest: crypto.createHash('sha256').update(token).digest('hex') };
+      }
+    }
+    return response;
+  }
 
   function matchesRoute(route, req) {
     if (route._remaining <= 0) return false;
@@ -2214,6 +2264,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
     const method = pilot ? requestedMethod : requestedMethod.toUpperCase();
     const runId = RUN_REQUEST_BUDGET_CONTEXT.getStore()?.runId;
     let pilotBody = null;
+    let pilotBearer = null;
     if (pilot) {
       if (runId !== pilot.seed.plan.runId || journalForRun(runId)?.handle !== pilot.seed.handle) {
         throw new Error('TEMP_AUTH_TRANSPORT_RUN_MISMATCH');
@@ -2230,6 +2281,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
             (authLogout && !getVerifiedSessionBaseline(pilot.seed.inventory, pilotSession.id, token, pilot.seed.userId, transport))) {
           throw new Error('TEMP_AUTH_SESSION_PROVENANCE_UNVERIFIED');
         }
+        pilotBearer = token;
       }
     }
     const providerRunId = getConditionalStorageFixtureRunId(transport);
@@ -2256,7 +2308,15 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
     return executeCurrentTransportRequest(transport, signal, (ordinal, recordCreation) => runWithBlockedRealFetch(async () => {
       if (pilot) {
         // Journal I/O can outlast the authorization even after the dispatch marker.
-        pilot.admitDispatch(method, urlStr, () => seedCanDelete(pilot.seed.inventory, pilot.seed, ordinal));
+        pilot.admitDispatch(method, urlStr, () => !pilot.live && seedCanDelete(pilot.seed.inventory, pilot.seed, ordinal));
+        if (pilot.live) {
+          const authority = issueTempAuthLiveDispatch(pilot.live, ordinal, pilot.seed, method, urlStr,
+            ownSchemaMeta(opts, 'body', null), pilotBearer);
+          if (pilot.fixtureFault === null) {
+            return observePilotResponse(method, urlStr, await dispatchTempAuthHostedRequest({ authority }));
+          }
+          consumeTempAuthLiveDispatch(authority, 'inert');
+        }
       }
       let pathname = urlStr;
       try {
@@ -2364,25 +2424,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
         recordCreation(readObservedStorageCreation(transport, runId, ordinal));
       }
       let response = buildDeterministicResponse(selected);
-      if (pilot) {
-        const tokenExchange = urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=password';
-        const identityAbsence = method === 'GET' && response.status === 404 && pathname.startsWith('/auth/v1/admin/users/');
-        const envelope = (identityAbsence || (tokenExchange && response.status === 200))
-          ? await parseResponseEnvelope(response) : response;
-        const body = snapshotJwtRecord(envelope.body);
-        assertTempAuthResponse(method, urlStr, { status: response.status, ok: response.ok, body });
-        if (tokenExchange && response.status === 200) {
-          const token = body?.access_token;
-          const claims = decodeOfflineJwtClaims(token);
-          if (claims?.sub === pilot.seed.userId && typeof claims.session_id === 'string' &&
-              validateUuid(claims.session_id) && claims.iss === TEMP_AUTH_ORIGIN + '/auth/v1' &&
-              Number.isSafeInteger(claims.iat) && Number.isSafeInteger(claims.exp) &&
-              claims.exp > claims.iat && claims.exp - claims.iat <= 300 &&
-              body?.user?.id === pilot.seed.userId) {
-            pilotSession = { id: claims.session_id, tokenDigest: crypto.createHash('sha256').update(token).digest('hex') };
-          }
-        }
-      }
+      if (pilot) await observePilotResponse(method, urlStr, response);
       if (uploadIdentity) publishConditionalEvidence(response, transport, 'conditionalUploadIdentity', uploadIdentity);
       // A declarative absent route cannot override authoritative current provider state.
       // Re-read after awaits so a replacement during DELETE/GET delay is preserved.
@@ -2425,7 +2467,9 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
  * Only transports produced by createDeterministicFixtureTransport() are permitted offline.
  */
 export function assertOfflineMockTransport(fetchFn) {
-  if (typeof fetchFn !== 'function' || !TRUSTED_DETERMINISTIC_TRANSPORTS.has(fetchFn)) {
+  const live = TEMP_AUTH_LIVE_TRANSPORTS.get(fetchFn);
+  if (typeof fetchFn !== 'function' || !TRUSTED_DETERMINISTIC_TRANSPORTS.has(fetchFn) ||
+      (live && live !== TEMP_AUTH_LIVE_CONTEXT.getStore())) {
     throw new Error(
       'BLOCKED_PENDING_DURABLE_RECOVERY: Arbitrary executable transport rejected; LIVE hosted execution is blocked pending durable crash recovery and offline tests must use createDeterministicFixtureTransport()'
     );

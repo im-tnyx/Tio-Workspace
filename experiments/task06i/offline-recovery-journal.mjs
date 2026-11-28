@@ -134,7 +134,7 @@ function seedDeletionReplayAllowed(state, key, operation) {
 function replay(events, mode) {
   const state = { attempts: [], absentThrough: 0, lastVerifiedAbsenceOrdinal: 0, ownership: null, terminal: false,
     inventoryKinds: new Set(), obligations: new Map(), reservations: new Map(), resolvedAttempts: new Set(),
-    storageResolvedAttempts: new Set(), seeds: new Map(), recovery: false };
+    storageResolvedAttempts: new Set(), seeds: new Map(), recovery: false, liveAdmission: null };
   const invalid = () => { throw fail('INVALID_RECOVERY_TRANSITION'); };
   if (!Array.isArray(events) || events.length > MAX_EVENTS) invalid();
   for (const event of events) {
@@ -142,6 +142,12 @@ function replay(events, mode) {
     const [type, ordinal, first, second, third] = event;
     const attempt = Number.isSafeInteger(ordinal) ? state.attempts[ordinal - 1] : undefined;
     switch (type) {
+      case 'live_admission':
+        if (event !== events[0] || event.length !== 4 || mode !== 'standard' ||
+            typeof ordinal !== 'string' || !/^[A-Za-z0-9_.-]{1,80}$/.test(ordinal) ||
+            !['hosted', 'inert'].includes(first) || typeof second !== 'string' || !/^[a-f0-9]{64}$/.test(second)) invalid();
+        state.liveAdmission = { operator: ordinal, wire: first, authorizationDigest: second };
+        break;
       case 'recovery':
         if (event.length !== 1 || state.recovery) invalid();
         state.recovery = true;
@@ -441,8 +447,8 @@ function replay(events, mode) {
 }
 
 function openJournal(rawOptions, creating) {
-  const options = recoveryOptions(rawOptions, creating ? ['directory', 'projectRef', 'mode'] : ['directory', 'projectRef', 'runId']);
-  const runId = creating ? 'h4-' + randomUUID() : options.runId;
+  const options = recoveryOptions(rawOptions, creating ? ['directory', 'projectRef', 'mode', 'runId', 'liveAdmission'] : ['directory', 'projectRef', 'runId']);
+  const runId = creating && !Object.hasOwn(options, 'runId') ? 'h4-' + randomUUID() : options.runId;
   if (options.projectRef !== RECOVERY_PROJECT || typeof runId !== 'string' || !runPattern.test(runId)) {
     throw fail('RECOVERY_SCOPE_MISMATCH');
   }
@@ -451,6 +457,10 @@ function openJournal(rawOptions, creating) {
   const path = join(directory, runId + '.sqlite');
   let mode = creating && Object.hasOwn(options, 'mode') ? options.mode : 'standard';
   if (!modes.includes(mode)) throw fail('INVALID_RECOVERY_PACING_MODE');
+  const admission = options.liveAdmission === undefined ? null :
+    recoveryOptions(options.liveAdmission, ['operator', 'wire', 'authorizationDigest']);
+  const initialEvents = admission === null ? [] : [['live_admission', admission.operator, admission.wire, admission.authorizationDigest]];
+  if (creating) replay(initialEvents, mode);
   if (creating) closeSync(openSync(path, 'wx', 0o600));
   else if (!stat(path)) throw fail('RECOVERY_ACCOUNTING_MISSING');
   verifyFiles(path, creating);
@@ -464,7 +474,7 @@ function openJournal(rawOptions, creating) {
         db.prepare('PRAGMA locking_mode').get().locking_mode !== 'exclusive' ||
         db.prepare('PRAGMA synchronous').get().synchronous !== 3) throw fail('UNSAFE_RECOVERY_SQLITE_CONFIGURATION');
     db.exec('BEGIN EXCLUSIVE;');
-    let events = [];
+    let events = initialEvents;
     let state;
     if (creating) {
       db.exec(SCHEMA);
@@ -536,6 +546,7 @@ function openJournal(rawOptions, creating) {
         return {
           projectRef: RECOVERY_PROJECT, runId, mode, consumed: state.attempts.length,
           status: state.terminal ? 'CLEANUP_VERIFIED_SUCCESS' : 'RECOVERY_REQUIRED',
+          ...(state.liveAdmission ? { liveAdmission: { ...state.liveAdmission } } : {}),
           lastVerifiedStorageAbsenceOrdinal: state.lastVerifiedAbsenceOrdinal || null,
           attempts: state.attempts.map(attempt => ({ ...attempt })),
           seeds: [...state.seeds.values()].map(seed => ({ userId: seed.userId, creationOrdinal: seed.ordinal,

@@ -4,7 +4,7 @@ const MAX_SECRET_BYTES = 512;
 const KEY_KINDS = Object.freeze({ publishable: 'sb_publishable_', secret: 'sb_secret_' });
 const OPERATOR_KEY_LEASES = new WeakMap();
 
-function readMaskedLine(input, output, kind) {
+function readMaskedLine(input, output, kind, signal) {
   if (!input.isTTY || typeof input.setRawMode !== 'function' || input.isRaw ||
       input.readableEncoding || input.listenerCount('data') !== 0) {
     throw new Error('TEMP_AUTH_EXCLUSIVE_OPERATOR_TTY_REQUIRED');
@@ -19,6 +19,7 @@ function readMaskedLine(input, output, kind) {
       input.removeListener('data', collect);
       input.removeListener('end', interrupted);
       input.removeListener('error', interrupted);
+      signal?.removeEventListener('abort', interrupted);
       input.pause();
       try {
         input.setRawMode(false);
@@ -53,11 +54,17 @@ function readMaskedLine(input, output, kind) {
       }
     }
     try {
+      if (signal?.aborted) {
+        bytes.fill(0);
+        reject(new Error('TEMP_AUTH_OPERATOR_INPUT_CANCELLED'));
+        return;
+      }
       input.setRawMode(true);
       output.write(`TEMP ${kind} key (hidden): `);
       input.on('data', collect);
       input.once('end', interrupted);
       input.once('error', interrupted);
+      signal?.addEventListener('abort', interrupted, { once: true });
       input.resume();
     } catch {
       interrupted();
@@ -72,8 +79,8 @@ function isOpaqueKey(bytes, kind) {
     (value >= 48 && value <= 57) || (value >= 65 && value <= 90) || (value >= 97 && value <= 122));
 }
 
-async function readVerifiedKey(expected, input, output, kind) {
-  const bytes = await readMaskedLine(input, output, kind);
+async function readVerifiedKey(expected, input, output, kind, signal) {
+  const bytes = await readMaskedLine(input, output, kind, signal);
   try {
     const actual = createHash('sha256').update(bytes).digest();
     const pinned = Buffer.from(expected[kind], 'hex');
@@ -96,12 +103,12 @@ export async function verifyTempAuthOperatorInput(expected, input = process.stdi
 }
 
 /** A scoped key lease never returns credentials and wipes owned bytes even on partial failure. */
-export async function withTempAuthOperatorKeys(expected, operation, input = process.stdin, output = process.stderr) {
+export async function withTempAuthOperatorKeys(expected, operation, input = process.stdin, output = process.stderr, signal) {
   const lease = Object.freeze(Object.create(null));
   const keys = new Map();
   try {
     for (const kind of Object.keys(KEY_KINDS)) {
-      keys.set(kind, await readVerifiedKey(expected, input, output, kind));
+      keys.set(kind, await readVerifiedKey(expected, input, output, kind, signal));
     }
     OPERATOR_KEY_LEASES.set(lease, keys);
     return await operation(lease);

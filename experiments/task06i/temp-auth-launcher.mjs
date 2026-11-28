@@ -13,6 +13,7 @@ import {
 } from './offline-recovery-journal.mjs';
 import { TEMP_AUTH_ORIGIN, TEMP_AUTH_PROBES, TEMP_AUTH_PROJECT, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { verifyTempAuthOperatorInput } from './temp-auth-operator-credentials.mjs';
+import { launchTempAuthLiveRun } from './temp-auth-live-admission.mjs';
 
 const REVIEW_HEAD = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -26,7 +27,7 @@ const RUNTIME_FILES = [
   'conditional-storage-fixture.mjs', 'hosted-probe-runner.mjs', 'inventory-effect-admission.mjs',
   'offline-recovery-journal.mjs', 'preflight-evaluator.mjs', 'run-request-budget.mjs',
   'session-revocation-evidence.mjs', 'temp-auth-hosted-transport.mjs', 'temp-auth-launcher.mjs', 'temp-auth-operator-credentials.mjs',
-  'temp-auth-pilot-contract.mjs', 'temp-auth-response-json.mjs'
+  'temp-auth-pilot-contract.mjs', 'temp-auth-response-json.mjs', 'temp-auth-live-admission.mjs'
 ];
 const FAULTS = new Set(['none', 'preexisting', 'generic-404', 'unreadable-404', 'create-lost', 'create-wrong-id',
   'session-wrong-id', 'session-wrong-issuer', 'session-long-ttl', 'session-missing-iat', 'unreadable-baseline',
@@ -85,7 +86,8 @@ function verifiedAuthorization(rawAuthorization, trust, { runId, runtime }, now)
   };
 }
 
-function fixtureFor(seed, fault) {
+export function createTempAuthPilotFixture(seed, fault) {
+  if (!FAULTS.has(fault)) throw new Error('TEMP_AUTH_INVALID_FIXTURE_FAULT');
   const now = Math.floor(Date.now() / 1000);
   const wrongUser = 'cccccccc-cccc-4ccc-accc-cccccccccccc';
   const tokenUser = fault === 'session-wrong-id' ? wrongUser : seed.userId;
@@ -126,7 +128,9 @@ function fixtureFor(seed, fault) {
 function safeStatus(report) {
   return {
     projectRef: report.projectRef, runId: report.runId, consumed: report.consumed,
-    journalStatus: report.status, residual: report.residual, hostedRequests: 0,
+    journalStatus: report.status, residual: report.residual,
+    hostedRequests: report.liveAdmission?.wire === 'hosted' ? null : 0,
+    ...(report.liveAdmission ? { recoveryOperator: report.liveAdmission.operator } : {}),
     hostedProviderVerified: false, statelessJwtInvalidationVerified: false
   };
 }
@@ -208,7 +212,7 @@ export function prepareTempAuthRehearsal(rawOptions) {
       const inventory = new TestRunInventory(journal.runId);
       const seed = reserveRunCreatedSeed({ inventory, projectRef });
       const transport = createTempAuthPilotFixtureTransport({
-        plan: seed, fixture: fixtureFor(seed, fault),
+        plan: seed, fixture: createTempAuthPilotFixture(seed, fault),
         expiresAt: boundDeadline.wallExpiresAt, monotonicExpiresAt: boundDeadline.monotonicExpiresAt
       });
       const keys = { anonKey: createMockProjectKey(projectRef, 'anon'), serviceRoleKey: createMockProjectKey(projectRef, 'service_role') };
@@ -250,6 +254,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         journalEventLimit: 512, journalByteLimit: 262144, hostedRequests: 0 }));
     } else if (args.length === 3 && args[0] === '--inspect-journal') {
       console.log(JSON.stringify(inspectTempAuthRecovery(args[1], args[2])));
+    } else if (args.length === 2 && args[0] === '--live') {
+      const result = await launchTempAuthLiveRun(args[1]);
+      console.log(JSON.stringify(result));
+      if (result.status !== 'TEMP_AUTH_PILOT_PASS') process.exitCode = 1;
     } else {
       throw new Error('TEMP_AUTH_LIVE_BLOCKED');
     }

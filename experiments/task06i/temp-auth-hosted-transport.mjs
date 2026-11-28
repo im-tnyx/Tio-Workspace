@@ -2,24 +2,11 @@ import { request } from 'node:https';
 import { TEMP_AUTH_ORIGIN, assertTempAuthRequest, assertTempAuthResponse, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { useTempAuthOperatorKey } from './temp-auth-operator-credentials.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
+import { consumeTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
 
-const HISTORICAL_HEAD = '91e16b73cec9829e04cdac3cb0155b926f549737';
-const HISTORICAL_DIGEST = '38f1f697dad9026c7d5a588376bddfe503a21477a7833c582c60575be943f6a4';
 const TEMP_HOST = new URL(TEMP_AUTH_ORIGIN).hostname;
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
-
-export function assertTempAuthHostedRuntime(runtime, reviewed) {
-  const { runtimeHead, runtimeDigest } = runtime;
-  if (runtimeHead === HISTORICAL_HEAD || runtimeDigest === HISTORICAL_DIGEST) {
-    throw new Error('TEMP_AUTH_HISTORICAL_RUNTIME_REJECTED');
-  }
-  if (typeof runtimeHead !== 'string' || typeof runtimeDigest !== 'string' ||
-      !/^[0-9a-f]{40}$/.test(runtimeHead) || !/^[0-9a-f]{64}$/.test(runtimeDigest) ||
-      runtimeHead !== reviewed.reviewedHead || runtimeDigest !== reviewed.reviewedDigest) {
-    throw new Error('TEMP_AUTH_HOSTED_REVIEW_IDENTITY_MISMATCH');
-  }
-}
 
 export function assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt) {
   if (!Number.isSafeInteger(expiresAt) || !Number.isFinite(monotonicExpiresAt) ||
@@ -82,16 +69,9 @@ export function createTempAuthDispatchSequence(seedUserId, expiresAt, monotonicE
   };
 }
 
-// Gate 2 has no issuer. A later gate must consume a single-use, journal-bound
-// receipt and return its verified seed, lease, session and original deadlines.
-function requireHostedExecutionAuthority() {
-  throw new Error('TEMP_AUTH_LIVE_BLOCKED');
-}
-
-export async function dispatchTempAuthHostedRequest({ runtime, reviewed, authority }) {
-  assertTempAuthHostedRuntime(runtime, reviewed);
+export async function dispatchTempAuthHostedRequest({ authority }) {
   const { seed, method, url, body, keyLease, sessionBearer, expiresAt, monotonicExpiresAt } =
-    requireHostedExecutionAuthority(authority, runtime);
+    consumeTempAuthLiveDispatch(authority);
   const prepared = prepareTempAuthHostedRequest(seed, method, url, body);
   assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
   return useTempAuthOperatorKey(keyLease, prepared.keyKind, key => sendTempAuthRequest({
