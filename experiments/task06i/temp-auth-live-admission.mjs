@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { createOfflineRecoveryJournal, recoveryOptions, requireOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
 import { runTempAuthLivePilot } from './hosted-probe-runner.mjs';
 import { readTempAuthRuntimeIdentity } from './temp-auth-launcher.mjs';
-import { TEMP_AUTH_PROJECT, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+import { TEMP_AUTH_PROJECT, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
+  tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
 import { assertRunRequestNotAborted } from './run-request-budget.mjs';
 import { withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
@@ -99,7 +100,8 @@ export function verifyTempAuthLiveAuthorization(raw, rawTrust, observed, now) {
   const issued = utc(s.issuedAt);
   const expiresAt = utc(s.expiresAt);
   const observedAt = utc(s.preflightAt);
-  if (s.projectRef !== TEMP_AUTH_PROJECT || s.purpose !== 'TEMP_AUTH_HOOK_01_SESSION_01' ||
+  if (s.projectRef !== TEMP_AUTH_PROJECT ||
+      ![TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE].includes(s.purpose) ||
       !runIdPattern.test(s.runId) || !/^[A-Za-z0-9_.-]{1,80}$/.test(s.operator) ||
       s.operator !== trust.operator || s.operator !== observed.operator ||
       ![s.reviewedHead, s.mergedHead, s.baseHead, s.tree].every(value => sha40.test(value)) ||
@@ -119,7 +121,8 @@ export function verifyTempAuthLiveAuthorization(raw, rawTrust, observed, now) {
   const signed = Buffer.from(signature, 'base64url');
   if (key.asymmetricKeyType !== 'ed25519' || hash(key.export({ format: 'der', type: 'spki' })) !== trust.ownerKeySha256 ||
       signed.toString('base64url') !== signature || !verify(null, payload, key, signed)) throw fail('OWNER_SIGNATURE');
-  return Object.freeze({ runId: s.runId, operator: s.operator, expiresAt: Math.min(expiresAt, observedAt + 5 * 60_000),
+  return Object.freeze({ runId: s.runId, purpose: s.purpose, operator: s.operator,
+    expiresAt: Math.min(expiresAt, observedAt + 5 * 60_000),
     authorizationDigest: hash(payload),
     bindings: Object.freeze({ publishable: s.publishableDigest, secret: s.secretDigest }) });
 }
@@ -183,7 +186,8 @@ function assertFresh(run) {
 export function inspectTempAuthLiveRun(capability) {
   const run = liveRuns.get(capability);
   if (!run) throw fail('BLOCKED');
-  return Object.freeze({ journal: run.journal, expiresAt: run.expiresAt, monotonicExpiresAt: run.monotonicExpiresAt,
+  return Object.freeze({ journal: run.journal, purpose: run.purpose,
+    expiresAt: run.expiresAt, monotonicExpiresAt: run.monotonicExpiresAt,
     fixtureFault: run.fixtureFault });
 }
 
@@ -193,16 +197,19 @@ function checkDispatch(run, ordinal, seed, method, url) {
   const state = journal.state;
   const attempt = state.attempts[ordinal - 1];
   const admission = state.liveAdmission;
-  const route = tempAuthRequestPlan(seed.userId)[ordinal - 1];
+  const plan = tempAuthRequestPlan(seed.userId, run.purpose);
+  const route = plan[ordinal - 1];
   const key = hash('auth:user:' + seed.userId);
   const ownedSeed = state.seeds.get(key);
-  const kind = ['read', 'seed_create', 'read', 'auth_effect', 'read', 'auth_effect', 'auth_delete', 'read'][ordinal - 1];
+  const kind = (run.purpose === TEMP_AUTH_REFRESH_PURPOSE
+    ? ['read', 'seed_create', 'read', 'auth_effect', 'auth_effect', 'read', 'auth_effect', 'auth_delete', 'read']
+    : ['read', 'seed_create', 'read', 'auth_effect', 'read', 'auth_effect', 'auth_delete', 'read'])[ordinal - 1];
   if (admission?.operator !== run.operator || admission.authorizationDigest !== run.authorizationDigest ||
       admission.wire !== (run.fixtureFault === null ? 'hosted' : 'inert') ||
       !route || route.method !== method || route.url !== url || !ownedSeed || ownedSeed.operation !== seed.operationHash ||
       state.recovery || state.terminal || state.attempts.length !== ordinal ||
       attempt?.kind !== kind || attempt.dispatchedAt === null || attempt.outcome !== 'pending' ||
-      ((ordinal === 2 || ordinal === 7) && (attempt.resourceKey !== key ||
+      ((ordinal === 2 || ordinal === plan.length - 1) && (attempt.resourceKey !== key ||
         attempt.operationHash !== seed.operationHash))) throw fail('DISPATCH_SCOPE');
 }
 
@@ -212,7 +219,8 @@ export function issueTempAuthLiveDispatch(capability, ordinal, seed, method, url
   assertRunRequestNotAborted(signal);
   checkDispatch(run, ordinal, seed, method, url);
   run.lastOrdinal = ordinal;
-  return dispatchReceipts.issue({ capability, ordinal, seed, method, url, body, sessionBearer, signal });
+  return dispatchReceipts.issue({ capability, ordinal, seed, method, url, body,
+    purpose: run.purpose, sessionBearer, signal });
 }
 
 export function consumeTempAuthLiveDispatch(receipt, mode = 'https') {
@@ -257,7 +265,9 @@ async function executeAdmittedRun(raw, trust, options) {
     try { report = journal.report(); } catch { report = null; }
     const clean = passed && report?.status === 'CLEANUP_VERIFIED_SUCCESS';
     return { runId: verified.runId, recoveryOperator: verified.operator,
-      status: clean ? (state.fixtureFault === null ? 'TEMP_AUTH_PILOT_PASS' : 'OFFLINE_GATE3A_PASS') : 'RECOVERY_REQUIRED',
+      status: clean ? (state.fixtureFault === null
+        ? (state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'TEMP_AUTH_REFRESH_PILOT_PASS' : 'TEMP_AUTH_PILOT_PASS')
+        : (state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'OFFLINE_HOOK02_PASS' : 'OFFLINE_GATE3A_PASS')) : 'RECOVERY_REQUIRED',
       dispatchesAdmitted: state.dispatched, consumed: report?.consumed ?? null };
   } finally {
     liveRuns.delete(capability);

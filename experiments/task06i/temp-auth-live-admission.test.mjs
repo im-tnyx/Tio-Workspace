@@ -9,18 +9,20 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { dispatchTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
+import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 import { reopenOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
 import {
   createTempAuthDispatchReceiptStore, rehearseTempAuthLiveAdmission, tempAuthLivePayload,
   tempAuthPreflightDigest, verifyTempAuthLiveAuthorization
 } from './temp-auth-live-admission.mjs';
-import { TEMP_AUTH_PROJECT } from './temp-auth-pilot-contract.mjs';
+import { TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE,
+  parseCanonicalTempAuthRefreshCredential } from './temp-auth-pilot-contract.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const keys = generateKeyPairSync('ed25519');
 const synthetic = ['publishable', 'secret'].map(kind => ['sb', kind, 'localFixtureOnly12345678'].join('_'));
 
-function setup(t) {
+function setup(t, purpose = 'TEMP_AUTH_HOOK_01_SESSION_01') {
   const parent = realpathSync.native(tmpdir());
   const directory = realpathSync.native(mkdtempSync(join(parent, 'tio-gate3a-')));
   t.after(() => {
@@ -47,7 +49,7 @@ function setup(t) {
     }
   };
   const base = {
-    projectRef: TEMP_AUTH_PROJECT, purpose: 'TEMP_AUTH_HOOK_01_SESSION_01', operator: trust.operator,
+    projectRef: TEMP_AUTH_PROJECT, purpose, operator: trust.operator,
     runId: 'h4-' + randomUUID(), baseHead: trust.baseHead, reviewedHead: trust.reviewedHead, mergedHead: trust.mergedHead,
     runtimeDigest: trust.runtimeDigest, tree: trust.tree, journalDirectoryDigest: hash(directory),
     issuedAt: iso(now - 1000), expiresAt: iso(now + 25_000), preflightAt: preflight.observedAt,
@@ -77,7 +79,8 @@ function tty(values = synthetic) {
   return { input, output, transcript };
 }
 
-if (process.argv[2] === '--gate3a-crash-fixture') {
+if (['--gate3a-crash-fixture', '--hook02-crash-fixture'].includes(process.argv[2])) {
+  const crashOrdinal = process.argv[2] === '--hook02-crash-fixture' ? 5 : 2;
   const { auth, trust, execution } = JSON.parse(readFileSync(0, 'utf8'));
   const prepare = DatabaseSync.prototype.prepare;
   DatabaseSync.prototype.prepare = function (...args) {
@@ -86,7 +89,7 @@ if (process.argv[2] === '--gate3a-crash-fixture') {
     return { run(...params) {
       const event = JSON.parse(params[0])[4].at(-1);
       const result = statement.run(...params);
-      if (event[0] === 'dispatch' && event[1] === 2) process.kill(process.pid, 'SIGKILL');
+      if (event[0] === 'dispatch' && event[1] === crashOrdinal) process.kill(process.pid, 'SIGKILL');
       return result;
     } };
   };
@@ -169,6 +172,102 @@ test('Gate 3A consumes a signed run once and proves the eight-request sequence t
   }
 });
 
+test('HOOK-02 requires a separate signed purpose and completes one rotated refresh in nine offline requests', async t => {
+  const s = setup(t, TEMP_AUTH_REFRESH_PURPOSE);
+  const auth = s.authorization();
+  assert.equal(verifyTempAuthLiveAuthorization(auth, s.trust, s.execution, s.now).purpose, TEMP_AUTH_REFRESH_PURPOSE);
+  assert.throws(() => verifyTempAuthLiveAuthorization({ ...auth,
+    statement: { ...auth.statement, purpose: 'TEMP_AUTH_HOOK_01_SESSION_01' } },
+  s.trust, s.execution, s.now), /OWNER_SIGNATURE/);
+  const io = tty();
+  const result = await rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'refresh-modern-rotation', io.input, io.output);
+  assert.deepEqual(result, { runId: s.base.runId, recoveryOperator: s.trust.operator,
+    status: 'OFFLINE_HOOK02_PASS', dispatchesAdmitted: 9, consumed: 9 });
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, runId: s.base.runId, projectRef: TEMP_AUTH_PROJECT });
+  assert.equal(journal.report().status, 'CLEANUP_VERIFIED_SUCCESS');
+  assert.deepEqual(journal.report().attempts.map(a => a.kind),
+    ['read', 'seed_create', 'read', 'auth_effect', 'auth_effect', 'read', 'auth_effect', 'auth_delete', 'read']);
+  journal.close();
+});
+
+test('modern synthetic credentials embed the matching password and refreshed JWT session UUID', () => {
+  const seed = { userId: 'bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb',
+    email: 'synthetic@example.invalid', password: 'synthetic-offline-seed' };
+  for (const fault of ['none', 'refresh-modern-rotation', 'refresh-large-counter-advance']) {
+    const fixture = createTempAuthPilotFixture(seed, fault, TEMP_AUTH_REFRESH_PURPOSE);
+    for (const index of [3, 4]) {
+      const body = fixture.routes[index].json;
+      const claims = JSON.parse(Buffer.from(body.access_token.split('.')[1], 'base64url').toString('utf8'));
+      const metadata = parseCanonicalTempAuthRefreshCredential(body.refresh_token);
+      assert.equal(metadata.format, 'modern');
+      assert.equal(metadata.sessionId, claims.session_id);
+    }
+  }
+});
+
+for (const [purpose, fault, requests] of [
+  ['TEMP_AUTH_HOOK_01_SESSION_01', 'legacy-password', 8],
+  [TEMP_AUTH_REFRESH_PURPOSE, 'refresh-legacy-rotation', 9],
+  [TEMP_AUTH_REFRESH_PURPOSE, 'refresh-legacy-upgrade', 9],
+  [TEMP_AUTH_REFRESH_PURPOSE, 'refresh-large-counter-advance', 9]
+]) {
+  test(`provider-compatible ${fault} completes the exact signed offline purpose`, async t => {
+    const s = setup(t, purpose);
+    const io = tty();
+    const result = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, s.execution,
+      fault, io.input, io.output);
+    assert.equal(result.status, purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'OFFLINE_HOOK02_PASS' : 'OFFLINE_GATE3A_PASS');
+    assert.equal(result.consumed, requests);
+    const journal = reopenOfflineRecoveryJournal({ directory: s.directory, runId: s.base.runId,
+      projectRef: TEMP_AUTH_PROJECT });
+    assert.equal(journal.report().status, 'CLEANUP_VERIFIED_SUCCESS');
+    journal.close();
+  });
+}
+
+test('foreign-session initial modern credential cannot reach refresh dispatch', async t => {
+  const s = setup(t, TEMP_AUTH_REFRESH_PURPOSE);
+  const io = tty();
+  const result = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, s.execution,
+    'refresh-initial-foreign-session', io.input, io.output);
+  assert.equal(result.status, 'RECOVERY_REQUIRED');
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, runId: s.base.runId,
+    projectRef: TEMP_AUTH_PROJECT });
+  try {
+    const report = journal.report();
+    assert.equal(report.status, 'RECOVERY_REQUIRED');
+    assert.ok(report.attempts.length <= 4);
+    assert.deepEqual(report.attempts.filter(attempt => attempt.kind === 'auth_effect').map(attempt => attempt.ordinal), [4]);
+  } finally { journal.close(); }
+});
+
+for (const fault of ['refresh-wrong-id', 'refresh-wrong-session', 'refresh-wrong-issuer',
+  'refresh-long-ttl', 'refresh-missing-amr', 'refresh-unrotated', 'refresh-ambiguous', 'refresh-lost',
+  'refresh-whitespace', 'refresh-surrounded', 'refresh-missing', 'refresh-oversized', 'refresh-malformed',
+  'refresh-replacement-foreign-session', 'refresh-same-counter', 'refresh-different-bytes-same-counter',
+  'refresh-decreasing-counter', 'refresh-large-counter-stale', 'refresh-modern-to-legacy']) {
+  test(`HOOK-02 fails closed after ${fault} without replay or terminal cleanup`, async t => {
+    const s = setup(t, TEMP_AUTH_REFRESH_PURPOSE);
+    const auth = s.authorization();
+    const io = tty();
+    const report = await rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, fault, io.input, io.output);
+    assert.equal(report.status, 'RECOVERY_REQUIRED');
+    assert.ok(report.consumed >= 5 && report.consumed <= 9);
+    assert.equal(report.dispatchesAdmitted, report.consumed);
+    const duplicate = tty();
+    await assert.rejects(rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'none',
+      duplicate.input, duplicate.output), /EEXIST/);
+    const journal = reopenOfflineRecoveryJournal({ directory: s.directory, runId: s.base.runId,
+      projectRef: TEMP_AUTH_PROJECT });
+    try {
+      const persisted = journal.report();
+      assert.equal(persisted.status, 'RECOVERY_REQUIRED');
+      assert.equal(persisted.attempts[4].kind, 'auth_effect');
+      assert.equal(persisted.liveAdmission.operator, s.trust.operator);
+    } finally { journal.close(); }
+  });
+}
+
 test('Gate 3A preserves a lost creation response for named recovery without delete or replay', async t => {
   const s = setup(t);
   const io = tty();
@@ -208,6 +307,28 @@ test('Gate 3A cold recovery keeps the signed operator and consumed ordinal acros
   } finally {
     journal.close();
   }
+});
+
+test('HOOK-02 crash at refresh dispatch retains uncertain effect and consumes the signed run', async t => {
+  const s = setup(t, TEMP_AUTH_REFRESH_PURPOSE);
+  const auth = s.authorization();
+  const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--hook02-crash-fixture'], {
+    input: JSON.stringify({ auth, trust: s.trust, execution: s.execution }), encoding: 'utf8', timeout: 15_000
+  });
+  assert.equal(child.signal, 'SIGKILL', child.stderr);
+  const duplicate = tty();
+  await assert.rejects(rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'none',
+    duplicate.input, duplicate.output), /EEXIST/);
+  assert.equal(duplicate.transcript.length, 0);
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT,
+    runId: s.base.runId });
+  try {
+    const report = journal.report();
+    assert.equal(report.status, 'RECOVERY_REQUIRED');
+    assert.equal(report.consumed, 5);
+    assert.equal(report.attempts[4].kind, 'auth_effect');
+    assert.ok(report.residual.credentialDependent.includes(5));
+  } finally { journal.close(); }
 });
 
 test('Gate 3A rejects mismatched masked credentials before reserving a request', async t => {
