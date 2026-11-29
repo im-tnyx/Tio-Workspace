@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | `REVIEW_PENDING` · LIVE **BLOCKED** |
+| Status | Gate 3A **MERGED** via [PR #54](https://github.com/im-tnyx/Tio-Workspace/pull/54) · Gate 3B `RECOVERY_REQUIRED` · LIVE **BLOCKED** |
 | Implementation owner | Codex root |
 | Previous owner | Gate 2 closed in [PR #53](https://github.com/im-tnyx/Tio-Workspace/pull/53) |
 | Last commit agent | Codex root, exact HEAD and committed raw-byte digest recorded in the feature PR |
@@ -21,7 +21,7 @@
 
 - The native adapter adds monotonic spacing at `request.end()` after TLS is ready. The journal continues to account for the earlier reservations and dispatch markers. The send path revalidates the consumed receipt, active lease, deadlines and original signal after waiting. [Pacing finding](https://github.com/im-tnyx/Tio-Workspace/pull/54#discussion_r4727712628)
 - The dispatch receipt retains the runner's signal. Aborting disposes the listener, clears a pending pacing timer, destroys the native request and wipes adapter-owned request buffers as the promise settles. The existing journal retains unresolved effects from any recorded dispatch. [Cancellation finding](https://github.com/im-tnyx/Tio-Workspace/pull/54#discussion_r4727712629)
-- Inert socket regressions observe the send timestamps, exercise cancellation during TLS and pacing, and verify that the original deadline and receipt can still deny the send. Independent exact-HEAD re-review remains pending. [Independent findings](https://github.com/im-tnyx/Tio-Workspace/pull/54#pullrequestreview-6098808247)
+- Inert socket regressions observe the send timestamps, exercise cancellation during TLS and pacing, and verify that the original deadline and receipt can still deny the send. [Independent findings](https://github.com/im-tnyx/Tio-Workspace/pull/54#pullrequestreview-6098808247)
 - P2-C remediation captures the absolute 10,000 ms monotonic request deadline at native request initiation without extending authorization deadlines, enforces it before opening HTTPS, after pacing, immediately after synchronous receipt revalidation, before `outbound.end(body)`, and before accepting the response, retains the timeout timer for request destruction, and adds network-disabled regressions for synchronous revalidation crossing the request deadline, pacing/response expiry, and late TLS callbacks after settlement. [Request-deadline finding](https://github.com/im-tnyx/Tio-Workspace/pull/54#discussion_r4727837834)
 
 ## Gate 3B operator runbook — gated
@@ -33,6 +33,16 @@
 5. Only after the above authorization and provenance checks, run `node experiments/task06i/temp-auth-launcher.mjs --live <absolute-private-envelope-path>` from the verified checkout. Enter both TEMP keys through the masked TTY. The launcher reports only run ID, named recovery operator, status and request accounting. Default invocation is a dry run. Reject any misbinding or expiration. The pilot tests provider-confirmed local session logout and exact seed absence. Access-token invalidation and atomic conditional deletion remain unverified.
 6. On `RECOVERY_REQUIRED`, preserve the journal and sanitized run receipt. Run local `--inspect-journal <absolute-journal-directory> <run-id>` to inspect durable obligations. Route unresolved identity/session/deletion evidence to the named operator and owner for separate recovery authorization. Leave the consumed run ID and journal intact. Reopening cannot recover secrets, replay the original authorization or grant deletion authority.
 
-No Gate 3B preflight, independent key provisioning, live signing or hosted execution has been performed for this slice.
+The Gate 3B operational result and follow-up are recorded below.
 
 **Gate 2 MERGED · Hosted verification 0/18 · Atomic conditional deletion UNVERIFIED · LIVE BLOCKED · Production Real Auth STRICT NO-GO.**
+
+## Gate 3B offline compatibility follow-up
+
+- On 29 November 2026 IST, the owner approved the offline response-handling fix and regression tests, then authorized publication and formal exact-HEAD review. Implementation and commit agent is Codex root. The feature branch is `tnyx/h6-c1-gate3b-provider-compat`, based on merged Gate 3A at `81e9b1ceffefc73d5f2dc12c3a389d27f5d3ef99`. GitHub records the published PR head.
+- The consumed TEMP run `h4-b9269608-c25e-4a5c-8a40-3905b56ee45c` stopped after its first Admin GET. Supabase edge logs recorded HTTP `404` and `user_not_found`. The journal recorded `RECOVERY_REQUIRED` with no HTTP status. A later read-only query counted zero users and sessions for the exact test identity. The hosted response body was unavailable.
+- `temp-auth-pilot-contract.mjs` accepts the documented legacy envelope when numeric `code` equals the HTTP `404` and `error_code` equals `user_not_found`. The test covers both exact seed GETs and rejects absent or conflicting codes. The regression reproduced the rejection before the fix. After the fix, all 30 transport tests and all 614 Task 06I tests on network-disabled Linux passed. [Supabase Auth error schema](https://github.com/supabase/auth/blob/master/client/admin/client.go#L2852-L2887)
+- The independent Codex reviewer `gate3b_review` recorded **PASS** for the uncommitted two-file scope on the Gate 3A squash base. The reviewer verified normalized Git blobs `d23f1f6b1acde73684a21722a059d13c8814167e` for `temp-auth-pilot-contract.mjs` and `93434160212ef694ccffe70231c32ffe236d9aac` for `temp-auth-hosted-transport.test.mjs`. The reviewer reproduced **30/30** transport tests, confirmed the 13-file LF candidate runtime SHA-256 `498f51251eb1627a7f36a3fedd4842e814556ac52c2f5b4335267f6ef180ea55` and reported no actionable findings.
+- A second local audit verified SQLite integrity and payload digest using a read-only mount. The consumed run contains one failed read with no status, zero mutating-effect dispatches and no unresolved dispatched mutating-effect obligations. The conservative Auth inventory marker and `RECOVERY_REQUIRED` status remain. The documented legacy response mismatch is the probable cause. The actual hosted response body was unavailable.
+- Network-disabled Linux passed **614/614** Task 06I tests. The offline runner classified the initial and final exact seed GETs as HTTP `404` for both legacy and modern response shapes, completed eight fixture attempts per format and finished both fixture journals with `CLEANUP_VERIFIED_SUCCESS`. Local network-disabled PostgreSQL parity passed **18/18**, attribution and guard-integrity fixtures passed **142/142** and **14/14**, and `npm run verify` passed, including **22/22** shell tests.
+- Formal `im-tio` review applies to the exact PR HEAD. A new TEMP pilot requires separate approval of the merged identity and recovery disposition, fresh preflight, independent trust rebinding, a new run ID and a fresh owner signature. Preserve the consumed run journal.

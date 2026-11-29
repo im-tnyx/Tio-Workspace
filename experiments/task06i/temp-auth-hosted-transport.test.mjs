@@ -103,6 +103,31 @@ function rawProofResponse(chunks) {
   return Object.assign(Readable.from(chunks), { statusCode: 404 });
 }
 
+test('C1 accepts the legacy Supabase user absence response at both exact seed checks', async () => {
+  const legacy = { code: 404, error_code: 'user_not_found', msg: 'User not found' };
+  for (const index of [0, 7]) {
+    const response = await readTempAuthHostedResponse(prepare(index),
+      rawProofResponse([Buffer.from(JSON.stringify(legacy))]));
+    assert.equal(response.status, 404);
+    assert.equal(response.ok, false);
+    assert.deepEqual(await response.json(), legacy);
+  }
+});
+
+test('C1 rejects numeric status without exact, unambiguous user absence evidence', async () => {
+  for (const body of [
+    { code: 404 },
+    { code: 404, error_code: 'validation_failed' },
+    { code: 404, error_code: null },
+    { code: 400, error_code: 'user_not_found' },
+    { code: '404', error_code: 'user_not_found' },
+    { code: 'validation_failed', error_code: 'user_not_found' }
+  ]) {
+    await assert.rejects(readTempAuthHostedResponse(prepare(0),
+      rawProofResponse([Buffer.from(JSON.stringify(body))])), /TEMP_AUTH_USER_ABSENCE_UNPROVEN/);
+  }
+});
+
 test('C1 rejects duplicate proof fields before classifying user absence', async () => {
   for (const raw of [
     '{"code":"fixture_error","code":"user_not_found"}',
