@@ -3,7 +3,8 @@ import { request } from 'node:https';
 import { REQUEST_INTERVAL_MS } from './offline-recovery-journal.mjs';
 import { assertRunRequestNotAborted } from './run-request-budget.mjs';
 import { TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
-  assertTempAuthRequest, assertTempAuthResponse, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+  assertTempAuthRequest, assertTempAuthResponse, isCanonicalTempAuthRefreshCredential,
+  tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { useTempAuthOperatorKey } from './temp-auth-operator-credentials.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
 import { consumeTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
@@ -48,8 +49,8 @@ export function prepareTempAuthHostedRequest(seed, method, url, requestBody, pur
     }
     if (!body || Object.getPrototypeOf(body) !== Object.prototype ||
         Object.keys(body).length !== fields.length || !fields.every(field => Object.hasOwn(body, field)) ||
-        (refreshGrant ? (typeof body.refresh_token !== 'string' || body.refresh_token.length < 16 ||
-          body.refresh_token.length > 2048 || (expectedRefreshToken !== null && body.refresh_token !== expectedRefreshToken)) :
+        (refreshGrant ? (!isCanonicalTempAuthRefreshCredential(body.refresh_token) ||
+          (expectedRefreshToken !== null && body.refresh_token !== expectedRefreshToken)) :
           (body.email !== seed.email || body.password !== seed.password)) ||
         (adminCreate && (body.id !== seed.userId || body.email_confirm !== true)) ||
         requestBody !== JSON.stringify(body)) {

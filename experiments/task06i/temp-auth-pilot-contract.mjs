@@ -1,9 +1,38 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+
 export const TEMP_AUTH_PROJECT = 'wvdabiwbaavfggcmpizd';
 export const TEMP_AUTH_ORIGIN = `https://${TEMP_AUTH_PROJECT}.supabase.co`;
 export const TEMP_AUTH_PROBES = Object.freeze(['HOOK-01', 'SESSION-01']);
 export const TEMP_AUTH_REFRESH_PURPOSE = 'TEMP_AUTH_HOOK_02_REFRESH_01';
 export const TEMP_AUTH_ORIGINAL_PURPOSE = 'TEMP_AUTH_HOOK_01_SESSION_01';
 export const TEMP_AUTH_REFRESH_PROBES = Object.freeze(['HOOK-01', 'HOOK-02', 'SESSION-01']);
+
+// Supabase Auth 0725a1d90cd9fbbb2a26f3baf18afd400a436f66 accepts 12-byte
+// legacy tokens or a version-0 base64url token with UUID, uvarint counter,
+// 16-byte signature and 4-byte checksum. This checks canonical structure,
+// not the provider-held HMAC or token validity.
+export function isCanonicalTempAuthRefreshCredential(value) {
+  if (typeof value !== 'string') return false;
+  if (/^[a-z0-9]{12}$/.test(value)) return true;
+  if (!/^[A-Za-z0-9_-]{51,62}$/.test(value)) return false;
+  const bytes = Buffer.from(value, 'base64url');
+  if (bytes.length < 38 || bytes.length > 46 || bytes[0] !== 0 ||
+      bytes.toString('base64url') !== value) return false;
+  const counterEnd = bytes.length - 20;
+  const counterSize = counterEnd - 17;
+  if (counterSize < 1 || counterSize > 9) return false;
+  let counter = 0n;
+  for (let index = 17; index < counterEnd; index += 1) {
+    const part = bytes[index];
+    if ((index < counterEnd - 1 && !(part & 0x80)) ||
+        (index === counterEnd - 1 && (part & 0x80))) return false;
+    counter |= BigInt(part & 0x7f) << BigInt(7 * (index - 17));
+  }
+  if (counter > 0x7fffffffffffffffn ||
+      (counterSize > 1 && bytes[counterEnd - 1] === 0)) return false;
+  const checksum = createHash('sha256').update(bytes.subarray(0, -4)).digest().subarray(0, 4);
+  return timingSafeEqual(checksum, bytes.subarray(-4));
+}
 
 export function tempAuthProbesForPurpose(purpose) {
   if (purpose === TEMP_AUTH_ORIGINAL_PURPOSE) return TEMP_AUTH_PROBES;

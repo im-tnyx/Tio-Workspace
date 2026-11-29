@@ -34,7 +34,9 @@ const FAULTS = new Set(['none', 'preexisting', 'generic-404', 'unreadable-404', 
   'session-wrong-id', 'session-wrong-issuer', 'session-long-ttl', 'session-missing-iat', 'unreadable-baseline',
   'logout-401', 'logout-403', 'logout-200', 'unreadable-final-404', 'redirect',
   'refresh-wrong-id', 'refresh-wrong-session', 'refresh-wrong-issuer', 'refresh-long-ttl',
-  'refresh-missing-amr', 'refresh-unrotated', 'refresh-lost', 'refresh-ambiguous']);
+  'refresh-missing-amr', 'refresh-unrotated', 'refresh-lost', 'refresh-ambiguous',
+  'legacy-password', 'refresh-legacy-rotation', 'refresh-modern-rotation', 'refresh-legacy-upgrade',
+  'refresh-whitespace', 'refresh-surrounded', 'refresh-missing', 'refresh-oversized', 'refresh-malformed']);
 
 export function readTempAuthRuntimeIdentity() {
   const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -89,6 +91,12 @@ function verifiedAuthorization(rawAuthorization, trust, { runId, runtime }, now)
   };
 }
 
+function syntheticModernRefreshCredential(counter) {
+  const raw = Buffer.concat([Buffer.from([0]), Buffer.from('aaaaaaaaaaaa4aaaaaaaaaaaaaaaaaaa', 'hex'),
+    Buffer.from([counter]), Buffer.alloc(16, counter)]);
+  return Buffer.concat([raw, createHash('sha256').update(raw).digest().subarray(0, 4)]).toString('base64url');
+}
+
 export function createTempAuthPilotFixture(seed, fault, purpose = TEMP_AUTH_ORIGINAL_PURPOSE) {
   if (!FAULTS.has(fault)) throw new Error('TEMP_AUTH_INVALID_FIXTURE_FAULT');
   tempAuthProbesForPurpose(purpose);
@@ -116,6 +124,15 @@ export function createTempAuthPilotFixture(seed, fault, purpose = TEMP_AUTH_ORIG
   }), 'AA'].join('.');
   const okUser = { id: seed.userId, email: seed.email };
   const missing = { status: 404, json: { code: 'user_not_found' } };
+  const legacy = ['legacy-password', 'refresh-legacy-rotation', 'refresh-legacy-upgrade'].includes(fault);
+  const initialRefresh = legacy ? 'abc123def456' : syntheticModernRefreshCredential(1);
+  const replacementRefresh = fault === 'refresh-unrotated' ? initialRefresh :
+    fault === 'refresh-legacy-rotation' ? 'def456abc123' :
+      fault === 'refresh-whitespace' ? ' '.repeat(52) :
+        fault === 'refresh-surrounded' ? ` ${initialRefresh} ` :
+          fault === 'refresh-oversized' ? 'a'.repeat(2049) :
+            fault === 'refresh-malformed' ? 'malformed!credential' :
+              syntheticModernRefreshCredential(2);
   const plan = tempAuthRequestPlan(seed.userId, purpose);
   const route = (index, spec) => ({ method: plan[index].method, urlEquals: plan[index].url, ...spec });
   return {
@@ -129,13 +146,13 @@ export function createTempAuthPilotFixture(seed, fault, purpose = TEMP_AUTH_ORIG
         ? { throwError: 'SYNTHETIC_INDETERMINATE_CREATE' } : fault === 'redirect'
           ? { status: 307 } : { status: 200, json: fault === 'create-wrong-id' ? { ...okUser, id: wrongUser } : okUser }) }),
       route(2, { whenState: { created: true, deleted: false }, status: 200, json: okUser }),
-      route(3, { status: 200, json: { access_token: accessToken, refresh_token: 'synthetic-rehearsal-only', user: { ...okUser, id: tokenUser } } }),
+      route(3, { status: 200, json: { access_token: accessToken, refresh_token: initialRefresh, user: { ...okUser, id: tokenUser } } }),
       ...(purpose === TEMP_AUTH_REFRESH_PURPOSE ? [route(4, fault === 'refresh-lost'
         ? { throwError: 'SYNTHETIC_INDETERMINATE_REFRESH' }
         : fault === 'refresh-ambiguous'
           ? { status: 200, text: '{"access_token":"duplicate","access_token":"duplicate"}' }
           : { status: 200, json: { access_token: refreshedToken,
-              refresh_token: fault === 'refresh-unrotated' ? 'synthetic-rehearsal-only' : 'synthetic-rehearsal-rotated-only',
+              ...(fault === 'refresh-missing' ? {} : { refresh_token: replacementRefresh }),
               user: { ...okUser, id: fault === 'refresh-wrong-id' ? wrongUser : seed.userId } } })] : []),
       route(plan.length - 4, { status: 200, json: okUser,
         ...(fault === 'unreadable-baseline' ? { omitBodyInterface: true } : {}) }),

@@ -178,7 +178,7 @@ test('HOOK-02 requires a separate signed purpose and completes one rotated refre
     statement: { ...auth.statement, purpose: 'TEMP_AUTH_HOOK_01_SESSION_01' } },
   s.trust, s.execution, s.now), /OWNER_SIGNATURE/);
   const io = tty();
-  const result = await rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'none', io.input, io.output);
+  const result = await rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'refresh-modern-rotation', io.input, io.output);
   assert.deepEqual(result, { runId: s.base.runId, recoveryOperator: s.trust.operator,
     status: 'OFFLINE_HOOK02_PASS', dispatchesAdmitted: 9, consumed: 9 });
   const journal = reopenOfflineRecoveryJournal({ directory: s.directory, runId: s.base.runId, projectRef: TEMP_AUTH_PROJECT });
@@ -188,8 +188,28 @@ test('HOOK-02 requires a separate signed purpose and completes one rotated refre
   journal.close();
 });
 
+for (const [purpose, fault, requests] of [
+  ['TEMP_AUTH_HOOK_01_SESSION_01', 'legacy-password', 8],
+  [TEMP_AUTH_REFRESH_PURPOSE, 'refresh-legacy-rotation', 9],
+  [TEMP_AUTH_REFRESH_PURPOSE, 'refresh-legacy-upgrade', 9]
+]) {
+  test(`provider-compatible ${fault} completes the exact signed offline purpose`, async t => {
+    const s = setup(t, purpose);
+    const io = tty();
+    const result = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, s.execution,
+      fault, io.input, io.output);
+    assert.equal(result.status, purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'OFFLINE_HOOK02_PASS' : 'OFFLINE_GATE3A_PASS');
+    assert.equal(result.consumed, requests);
+    const journal = reopenOfflineRecoveryJournal({ directory: s.directory, runId: s.base.runId,
+      projectRef: TEMP_AUTH_PROJECT });
+    assert.equal(journal.report().status, 'CLEANUP_VERIFIED_SUCCESS');
+    journal.close();
+  });
+}
+
 for (const fault of ['refresh-wrong-id', 'refresh-wrong-session', 'refresh-wrong-issuer',
-  'refresh-long-ttl', 'refresh-missing-amr', 'refresh-unrotated', 'refresh-ambiguous', 'refresh-lost']) {
+  'refresh-long-ttl', 'refresh-missing-amr', 'refresh-unrotated', 'refresh-ambiguous', 'refresh-lost',
+  'refresh-whitespace', 'refresh-surrounded', 'refresh-missing', 'refresh-oversized', 'refresh-malformed']) {
   test(`HOOK-02 fails closed after ${fault} without replay or terminal cleanup`, async t => {
     const s = setup(t, TEMP_AUTH_REFRESH_PURPOSE);
     const auth = s.authorization();

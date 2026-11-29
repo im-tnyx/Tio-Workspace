@@ -2,7 +2,8 @@ import { registerConditionalStorageFixtureTransport, getConditionalStorageFixtur
 import { admitInventoryEffects, snapshotInventoryEffectData, snapshotDirectInventoryInput } from './inventory-effect-admission.mjs';
 import { validateSessionRevocationEvidence } from './session-revocation-evidence.mjs';
 import { assertTempAuthResponse, TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE,
-  TEMP_AUTH_REFRESH_PURPOSE, tempAuthProbesForPurpose } from './temp-auth-pilot-contract.mjs';
+  TEMP_AUTH_REFRESH_PURPOSE, isCanonicalTempAuthRefreshCredential,
+  tempAuthProbesForPurpose } from './temp-auth-pilot-contract.mjs';
 import { createTempAuthDispatchSequence, dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
 import { consumeTempAuthLiveDispatch, inspectTempAuthLiveRun, issueTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
@@ -2190,7 +2191,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
           Number.isSafeInteger(claims.iat) && Number.isSafeInteger(claims.exp) &&
           claims.exp > claims.iat && claims.exp - claims.iat <= 300 &&
           body?.user?.id === pilot.seed.userId &&
-          typeof body.refresh_token === 'string' && body.refresh_token.length >= 16 &&
+          isCanonicalTempAuthRefreshCredential(body?.refresh_token) &&
           (passwordExchange || (pilotSession && claims.session_id === pilotSession.id &&
             body.refresh_token !== pilotSession.refreshToken &&
             (claims.amr_authenticated === true || claims.amr_authenticated === 'true') &&
