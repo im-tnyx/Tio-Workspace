@@ -1,7 +1,8 @@
 import { registerConditionalStorageFixtureTransport, getConditionalStorageFixtureProvider, getConditionalStorageFixtureRunId, observeConditionalStorageUpload, readObservedStorageCreation, decodeOfflineJwtClaims, extractOfflineStorageObjectId, canonicalStorageUuid, snapshotBoundedJwtClaims, MAX_OFFLINE_JWT_TOKEN_LENGTH } from './conditional-storage-fixture.mjs';
 import { admitInventoryEffects, snapshotInventoryEffectData, snapshotDirectInventoryInput } from './inventory-effect-admission.mjs';
 import { validateSessionRevocationEvidence } from './session-revocation-evidence.mjs';
-import { assertTempAuthResponse, TEMP_AUTH_ORIGIN } from './temp-auth-pilot-contract.mjs';
+import { assertTempAuthResponse, TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE,
+  TEMP_AUTH_REFRESH_PURPOSE, tempAuthProbesForPurpose } from './temp-auth-pilot-contract.mjs';
 import { createTempAuthDispatchSequence, dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
 import { consumeTempAuthLiveDispatch, inspectTempAuthLiveRun, issueTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
@@ -2093,15 +2094,15 @@ const TEMP_AUTH_LIVE_TRANSPORTS = new WeakMap();
 const TEMP_AUTH_LIVE_CONTEXT = new AsyncLocalStorage();
 
 export async function runTempAuthLivePilot(live) {
-  const { journal, expiresAt, monotonicExpiresAt, fixtureFault } = inspectTempAuthLiveRun(live);
+  const { journal, purpose, expiresAt, monotonicExpiresAt, fixtureFault } = inspectTempAuthLiveRun(live);
   const projectRef = HARDCODED_TEMP_REF;
   const inventory = new TestRunInventory(journal.runId);
   const plan = reserveRunCreatedSeed({ inventory, projectRef });
   const seed = SEED_PLANS.get(plan);
   const scope = Object.freeze(Object.create(null));
-  TEMP_AUTH_FIXTURE_SCOPE.set(scope, { seed, expiresAt, monotonicExpiresAt, live, fixtureFault,
-    admitDispatch: createTempAuthDispatchSequence(plan.userId, expiresAt, monotonicExpiresAt) });
-  const fixture = fixtureFault === null ? { requestBudgetMode: 'standard' } : createTempAuthPilotFixture(seed, fixtureFault);
+  TEMP_AUTH_FIXTURE_SCOPE.set(scope, { seed, purpose, expiresAt, monotonicExpiresAt, live, fixtureFault,
+    admitDispatch: createTempAuthDispatchSequence(plan.userId, expiresAt, monotonicExpiresAt, purpose) });
+  const fixture = fixtureFault === null ? { requestBudgetMode: 'standard' } : createTempAuthPilotFixture(seed, fixtureFault, purpose);
   const transport = createDeterministicFixtureTransport(fixture, scope);
   TEMP_AUTH_LIVE_TRANSPORTS.set(transport, live);
   return TEMP_AUTH_LIVE_CONTEXT.run(live, async () => {
@@ -2112,13 +2113,17 @@ export async function runTempAuthLivePilot(live) {
     await provisionRunCreatedSeed({ plan, inventory, adminClient });
     const outcome = await runOfflineProbeSimulation({ projectRef, runId: journal.runId, inventory, adminClient,
       offlineDispatcher: createRunCreatedSeedDispatcher({ inventory, fetchFn: transport, ...keys }),
-      testEmail: plan.email, selectedProbeIds: ['HOOK-01', 'SESSION-01'], timing: { mode: 'standard' }, probeTimeoutMs: 30_000 });
-    return outcome.status === 'COMPLETED' && journal.report().consumed === 8;
+      testEmail: plan.email, selectedProbeIds: [...tempAuthProbesForPurpose(purpose)],
+      timing: { mode: 'standard' }, probeTimeoutMs: 30_000 });
+    return outcome.status === 'COMPLETED' && journal.report().consumed ===
+      (purpose === TEMP_AUTH_REFRESH_PURPOSE ? 9 : 8);
   });
 }
 
 export function createTempAuthPilotFixtureTransport(rawOptions) {
-  const { plan, fixture, expiresAt, monotonicExpiresAt } = recoveryOptions(rawOptions, ['plan', 'fixture', 'expiresAt', 'monotonicExpiresAt']);
+  const { plan, fixture, purpose = TEMP_AUTH_ORIGINAL_PURPOSE, expiresAt, monotonicExpiresAt } =
+    recoveryOptions(rawOptions, ['plan', 'fixture', 'purpose', 'expiresAt', 'monotonicExpiresAt']);
+  tempAuthProbesForPurpose(purpose);
   if (!Number.isSafeInteger(expiresAt) || expiresAt <= 0) throw new Error('TEMP_AUTH_INVALID_AUTHORIZATION_DEADLINE');
   const nowWall = Date.now();
   const nowMono = performance.now();
@@ -2133,8 +2138,8 @@ export function createTempAuthPilotFixtureTransport(rawOptions) {
   const spec = extractValidatedPlainOptions(fixture, 'transportSpec');
   if (Object.hasOwn(spec, 'conditionalStorage')) throw new Error('TEMP_AUTH_STORAGE_NOT_ALLOWED');
   const scope = Object.freeze(Object.create(null));
-  TEMP_AUTH_FIXTURE_SCOPE.set(scope, { seed, expiresAt, monotonicExpiresAt: effectiveMonotonicExpiresAt,
-    admitDispatch: createTempAuthDispatchSequence(plan.userId, expiresAt, effectiveMonotonicExpiresAt) });
+  TEMP_AUTH_FIXTURE_SCOPE.set(scope, { seed, purpose, expiresAt, monotonicExpiresAt: effectiveMonotonicExpiresAt,
+    admitDispatch: createTempAuthDispatchSequence(plan.userId, expiresAt, effectiveMonotonicExpiresAt, purpose) });
   return createDeterministicFixtureTransport(spec, scope);
 }
 
@@ -2169,7 +2174,9 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
   const calls = [];
 
   async function observePilotResponse(method, url, response) {
-    const tokenExchange = url === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=password';
+    const passwordExchange = url === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=password';
+    const refreshExchange = url === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=refresh_token';
+    const tokenExchange = passwordExchange || refreshExchange;
     const identityAbsence = method === 'GET' && response.status === 404 && url.startsWith(TEMP_AUTH_ORIGIN + '/auth/v1/admin/users/');
     const envelope = identityAbsence || (tokenExchange && response.status === 200)
       ? await parseResponseEnvelope(response) : response;
@@ -2178,12 +2185,20 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
     if (tokenExchange && response.status === 200) {
       const token = body?.access_token;
       const claims = decodeOfflineJwtClaims(token);
-      if (claims?.sub === pilot.seed.userId && typeof claims.session_id === 'string' &&
+      const proven = claims?.sub === pilot.seed.userId && typeof claims.session_id === 'string' &&
           validateUuid(claims.session_id) && claims.iss === TEMP_AUTH_ORIGIN + '/auth/v1' &&
           Number.isSafeInteger(claims.iat) && Number.isSafeInteger(claims.exp) &&
           claims.exp > claims.iat && claims.exp - claims.iat <= 300 &&
-          body?.user?.id === pilot.seed.userId) {
-        pilotSession = { id: claims.session_id, tokenDigest: crypto.createHash('sha256').update(token).digest('hex') };
+          body?.user?.id === pilot.seed.userId &&
+          typeof body.refresh_token === 'string' && body.refresh_token.length >= 16 &&
+          (passwordExchange || (pilotSession && claims.session_id === pilotSession.id &&
+            body.refresh_token !== pilotSession.refreshToken &&
+            (claims.amr_authenticated === true || claims.amr_authenticated === 'true') &&
+            hasOwnPasswordAmr(claims.amr)));
+      if (refreshExchange && !proven) throw new Error('TEMP_AUTH_REFRESH_RESPONSE_UNPROVEN');
+      if (proven) {
+        pilotSession = { id: claims.session_id, tokenDigest: crypto.createHash('sha256').update(token).digest('hex'),
+          refreshToken: body.refresh_token };
       }
     }
     return response;
@@ -2269,7 +2284,12 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
       if (runId !== pilot.seed.plan.runId || journalForRun(runId)?.handle !== pilot.seed.handle) {
         throw new Error('TEMP_AUTH_TRANSPORT_RUN_MISMATCH');
       }
-      const prepared = prepareTempAuthHostedRequest(pilot.seed, method, urlStr, ownSchemaMeta(opts, 'body', null));
+      const prepared = prepareTempAuthHostedRequest(pilot.seed, method, urlStr,
+        ownSchemaMeta(opts, 'body', null), pilot.purpose, pilotSession?.refreshToken ?? null);
+      if (pilot.purpose === TEMP_AUTH_REFRESH_PURPOSE &&
+          urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=refresh_token' && !pilotSession) {
+        throw new Error('TEMP_AUTH_REFRESH_PROVENANCE_UNVERIFIED');
+      }
       pilotBody = prepared.body;
       const authUserRead = urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/user';
       const authLogout = urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/logout?scope=local';

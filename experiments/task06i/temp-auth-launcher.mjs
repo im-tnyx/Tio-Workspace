@@ -11,7 +11,8 @@ import {
 import {
   createOfflineRecoveryJournal, recoveryOptions, reopenOfflineRecoveryJournal
 } from './offline-recovery-journal.mjs';
-import { TEMP_AUTH_ORIGIN, TEMP_AUTH_PROBES, TEMP_AUTH_PROJECT, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+import { TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
+  TEMP_AUTH_PROBES, TEMP_AUTH_PROJECT, tempAuthProbesForPurpose, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { verifyTempAuthOperatorInput } from './temp-auth-operator-credentials.mjs';
 import { launchTempAuthLiveRun } from './temp-auth-live-admission.mjs';
 
@@ -31,7 +32,9 @@ const RUNTIME_FILES = [
 ];
 const FAULTS = new Set(['none', 'preexisting', 'generic-404', 'unreadable-404', 'create-lost', 'create-wrong-id',
   'session-wrong-id', 'session-wrong-issuer', 'session-long-ttl', 'session-missing-iat', 'unreadable-baseline',
-  'logout-401', 'logout-403', 'logout-200', 'unreadable-final-404', 'redirect']);
+  'logout-401', 'logout-403', 'logout-200', 'unreadable-final-404', 'redirect',
+  'refresh-wrong-id', 'refresh-wrong-session', 'refresh-wrong-issuer', 'refresh-long-ttl',
+  'refresh-missing-amr', 'refresh-unrotated', 'refresh-lost', 'refresh-ambiguous']);
 
 export function readTempAuthRuntimeIdentity() {
   const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -86,8 +89,9 @@ function verifiedAuthorization(rawAuthorization, trust, { runId, runtime }, now)
   };
 }
 
-export function createTempAuthPilotFixture(seed, fault) {
+export function createTempAuthPilotFixture(seed, fault, purpose = TEMP_AUTH_ORIGINAL_PURPOSE) {
   if (!FAULTS.has(fault)) throw new Error('TEMP_AUTH_INVALID_FIXTURE_FAULT');
+  tempAuthProbesForPurpose(purpose);
   const now = Math.floor(Date.now() / 1000);
   const wrongUser = 'cccccccc-cccc-4ccc-accc-cccccccccccc';
   const tokenUser = fault === 'session-wrong-id' ? wrongUser : seed.userId;
@@ -100,9 +104,19 @@ export function createTempAuthPilotFixture(seed, fault) {
     exp: now + (fault === 'session-long-ttl' ? 301 : 300),
     amr_authenticated: true, amr: [{ method: 'password', timestamp: now }]
   }), 'AA'].join('.');
+  const refreshedToken = [encode({ alg: 'HS256' }), encode({
+    sub: fault === 'refresh-wrong-id' ? wrongUser : seed.userId,
+    session_id: fault === 'refresh-wrong-session' ? wrongUser : 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
+    ref: TEMP_AUTH_PROJECT, role: 'authenticated', aud: 'authenticated',
+    iss: TEMP_AUTH_ORIGIN + (fault === 'refresh-wrong-issuer' ? '/auth/v1/unexpected' : '/auth/v1'),
+    iat: now, exp: now + (fault === 'refresh-long-ttl' ? 301 : 300),
+    amr_authenticated: fault !== 'refresh-missing-amr',
+    amr: fault === 'refresh-missing-amr' ? [] : [{ method: 'password', timestamp: now }],
+    jti: 'synthetic-refresh'
+  }), 'AA'].join('.');
   const okUser = { id: seed.userId, email: seed.email };
   const missing = { status: 404, json: { code: 'user_not_found' } };
-  const plan = tempAuthRequestPlan(seed.userId);
+  const plan = tempAuthRequestPlan(seed.userId, purpose);
   const route = (index, spec) => ({ method: plan[index].method, urlEquals: plan[index].url, ...spec });
   return {
     requestBudgetMode: 'standard',
@@ -116,10 +130,18 @@ export function createTempAuthPilotFixture(seed, fault) {
           ? { status: 307 } : { status: 200, json: fault === 'create-wrong-id' ? { ...okUser, id: wrongUser } : okUser }) }),
       route(2, { whenState: { created: true, deleted: false }, status: 200, json: okUser }),
       route(3, { status: 200, json: { access_token: accessToken, refresh_token: 'synthetic-rehearsal-only', user: { ...okUser, id: tokenUser } } }),
-      route(4, { status: 200, json: okUser, ...(fault === 'unreadable-baseline' ? { omitBodyInterface: true } : {}) }),
-      route(5, { status: fault.startsWith('logout-') ? Number(fault.slice(7)) : 204 }),
-      route(6, { setsState: { deleted: true }, status: 200, json: {} }),
-      route(7, { whenState: { deleted: true }, ...missing,
+      ...(purpose === TEMP_AUTH_REFRESH_PURPOSE ? [route(4, fault === 'refresh-lost'
+        ? { throwError: 'SYNTHETIC_INDETERMINATE_REFRESH' }
+        : fault === 'refresh-ambiguous'
+          ? { status: 200, text: '{"access_token":"duplicate","access_token":"duplicate"}' }
+          : { status: 200, json: { access_token: refreshedToken,
+              refresh_token: fault === 'refresh-unrotated' ? 'synthetic-rehearsal-only' : 'synthetic-rehearsal-rotated-only',
+              user: { ...okUser, id: fault === 'refresh-wrong-id' ? wrongUser : seed.userId } } })] : []),
+      route(plan.length - 4, { status: 200, json: okUser,
+        ...(fault === 'unreadable-baseline' ? { omitBodyInterface: true } : {}) }),
+      route(plan.length - 3, { status: fault.startsWith('logout-') ? Number(fault.slice(7)) : 204 }),
+      route(plan.length - 2, { setsState: { deleted: true }, status: 200, json: {} }),
+      route(plan.length - 1, { whenState: { deleted: true }, ...missing,
         ...(fault === 'unreadable-final-404' ? { omitBodyInterface: true } : {}) })
     ]
   };
@@ -257,7 +279,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     } else if (args.length === 2 && args[0] === '--live') {
       const result = await launchTempAuthLiveRun(args[1]);
       console.log(JSON.stringify(result));
-      if (result.status !== 'TEMP_AUTH_PILOT_PASS') process.exitCode = 1;
+      if (!['TEMP_AUTH_PILOT_PASS', 'TEMP_AUTH_REFRESH_PILOT_PASS'].includes(result.status)) process.exitCode = 1;
     } else {
       throw new Error('TEMP_AUTH_LIVE_BLOCKED');
     }

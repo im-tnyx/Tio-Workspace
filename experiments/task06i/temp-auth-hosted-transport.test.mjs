@@ -9,7 +9,7 @@ import {
   prepareTempAuthHostedRequest, readTempAuthHostedResponse, sendTempAuthRequest
 } from './temp-auth-hosted-transport.mjs';
 import { useTempAuthOperatorKey, withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
-import { TEMP_AUTH_ORIGIN, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+import { TEMP_AUTH_ORIGIN, TEMP_AUTH_REFRESH_PURPOSE, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 
 const seed = Object.freeze({
   userId: 'bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb',
@@ -17,6 +17,7 @@ const seed = Object.freeze({
   password: 'synthetic-offline-seed'
 });
 const plan = tempAuthRequestPlan(seed.userId);
+const refreshPlan = tempAuthRequestPlan(seed.userId, TEMP_AUTH_REFRESH_PURPOSE);
 const create = { id: seed.userId, email: seed.email, password: seed.password, email_confirm: true };
 const grant = { email: seed.email, password: seed.password };
 const prepare = (index, body) => prepareTempAuthHostedRequest(seed, plan[index].method, plan[index].url, body);
@@ -35,6 +36,60 @@ test('C1 prepares only the eight exact HTTPS requests and pins the gateway crede
     assert.equal(prepared.usesSession, [4, 5].includes(index));
     assert.ok(Object.isFrozen(prepared.options));
   }
+});
+
+test('HOOK-02 pins exactly one refresh route and canonical run-owned credential body', () => {
+  assert.equal(refreshPlan.length, 9);
+  assert.deepEqual(refreshPlan.map(({ method, url }) => [method, url.slice(TEMP_AUTH_ORIGIN.length)]), [
+    ['GET', `/auth/v1/admin/users/${seed.userId}`], ['POST', '/auth/v1/admin/users'],
+    ['GET', `/auth/v1/admin/users/${seed.userId}`], ['POST', '/auth/v1/token?grant_type=password'],
+    ['POST', '/auth/v1/token?grant_type=refresh_token'], ['GET', '/auth/v1/user'],
+    ['POST', '/auth/v1/logout?scope=local'], ['DELETE', `/auth/v1/admin/users/${seed.userId}`],
+    ['GET', `/auth/v1/admin/users/${seed.userId}`]
+  ]);
+  const token = 'synthetic-refresh-token-only';
+  const body = JSON.stringify({ refresh_token: token });
+  const prepared = prepareTempAuthHostedRequest(seed, 'POST', refreshPlan[4].url,
+    body, TEMP_AUTH_REFRESH_PURPOSE, token);
+  assert.equal(prepared.keyKind, 'publishable');
+  assert.equal(prepared.usesSession, false);
+  for (const bad of ['{}', JSON.stringify({ refresh_token: 'other-token-long-enough' }),
+    JSON.stringify({ refresh_token: token, extra: 1 }), body.replace('{', '{"refresh_token":"duplicate",'),
+    ' ' + body]) assert.throws(() => prepareTempAuthHostedRequest(seed, 'POST', refreshPlan[4].url,
+    bad, TEMP_AUTH_REFRESH_PURPOSE, token), /SEED_REQUEST_BODY_MISMATCH/);
+  assert.throws(() => prepareTempAuthHostedRequest(seed, 'POST', refreshPlan[4].url, body), /OUTSIDE_ALLOWLIST/);
+  assert.throws(() => tempAuthRequestPlan(seed.userId, 'TEMP_AUTH_OTHER_PURPOSE'), /PURPOSE_NOT_ALLOWED/);
+});
+
+test('HOOK-02 dispatch order rejects early refresh, replay, alternate routes and expired windows', () => {
+  const fresh = () => createTempAuthDispatchSequence(seed.userId, Date.now() + 15_000,
+    performance.now() + 15_000, TEMP_AUTH_REFRESH_PURPOSE);
+  const advance = (sequence, index, proof = () => false) =>
+    sequence(refreshPlan[index].method, refreshPlan[index].url, proof);
+  const sequence = fresh();
+  assert.throws(() => advance(sequence, 4), /OUT_OF_ORDER/);
+  for (const index of refreshPlan.keys()) advance(sequence, index);
+  assert.throws(() => advance(sequence, 4), /OUT_OF_ORDER/);
+  const cleanup = fresh();
+  for (const index of [0, 1, 2, 3, 4]) advance(cleanup, index);
+  assert.throws(() => advance(cleanup, 7), /OUT_OF_ORDER/);
+  advance(cleanup, 7, () => true);
+  advance(cleanup, 8);
+  assert.throws(() => advance(createTempAuthDispatchSequence(seed.userId, Date.now(),
+    performance.now() + 1000, TEMP_AUTH_REFRESH_PURPOSE), 0), /EXPIRED/);
+  assert.throws(() => advance(createTempAuthDispatchSequence(seed.userId, Date.now() + 1000,
+    performance.now(), TEMP_AUTH_REFRESH_PURPOSE), 0), /EXPIRED/);
+});
+
+test('HOOK-02 refresh response rejects duplicate or malformed JSON before claim classification', async () => {
+  const prepared = prepareTempAuthHostedRequest(seed, 'POST', refreshPlan[4].url,
+    JSON.stringify({ refresh_token: 'synthetic-refresh-token-only' }), TEMP_AUTH_REFRESH_PURPOSE,
+    'synthetic-refresh-token-only');
+  const response = raw => Object.assign(Readable.from([Buffer.from(raw)]), { statusCode: 200 });
+  await assert.rejects(readTempAuthHostedResponse(prepared,
+    response('{"access_token":"one","access_token":"two"}')), /JSON_DUPLICATE_MEMBER/);
+  await assert.rejects(readTempAuthHostedResponse(prepared,
+    response('{"access_token":}')), /INVALID_JSON/);
 });
 
 test('C1 rejects alternate origins, route encodings, methods, queries and sibling UUIDs', () => {
@@ -231,6 +286,25 @@ function assertWiped(bytes) {
   assert.ok(Buffer.isBuffer(bytes));
   assert.ok(bytes.every(value => value === 0));
 }
+
+test('HOOK-02 late cancellation during native pacing does not send refresh material', async () => {
+  const token = 'synthetic-refresh-token-only';
+  const prepared = prepareTempAuthHostedRequest(seed, 'POST', refreshPlan[4].url,
+    JSON.stringify({ refresh_token: token }), TEMP_AUTH_REFRESH_PURPOSE, token);
+  const pacer = createTempAuthNativeSendPacer();
+  pacer.recordSend();
+  const controller = new AbortController();
+  const rec = recordingRequest();
+  const pending = sendTempAuthRequest(credentialRequest(prepared, { pacer,
+    requestBody: JSON.stringify({ refresh_token: token }), signal: controller.signal }), rec.open);
+  rec.outbound.emit('socket', rec.socket);
+  rec.socket.emit('secureConnect');
+  controller.abort();
+  await assert.rejects(pending, /AbortError|ABORTED/);
+  assert.equal(rec.observation.opens, 1);
+  assert.equal(rec.observation.writes, 0);
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+});
 
 test('C1 sends wipeable key and bearer headers through Node HTTPS serialization with an in-memory socket', async t => {
   const bearer = 'inert.fixture.token';

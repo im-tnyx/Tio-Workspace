@@ -2,7 +2,8 @@ import { addAbortListener } from 'node:events';
 import { request } from 'node:https';
 import { REQUEST_INTERVAL_MS } from './offline-recovery-journal.mjs';
 import { assertRunRequestNotAborted } from './run-request-budget.mjs';
-import { TEMP_AUTH_ORIGIN, assertTempAuthRequest, assertTempAuthResponse, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+import { TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
+  assertTempAuthRequest, assertTempAuthResponse, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { useTempAuthOperatorKey } from './temp-auth-operator-credentials.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
 import { consumeTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
@@ -30,21 +31,26 @@ export function assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt) {
   }
 }
 
-export function prepareTempAuthHostedRequest(seed, method, url, requestBody) {
-  const plan = tempAuthRequestPlan(seed.userId);
+export function prepareTempAuthHostedRequest(seed, method, url, requestBody, purpose = TEMP_AUTH_ORIGINAL_PURPOSE,
+  expectedRefreshToken = null) {
+  const plan = tempAuthRequestPlan(seed.userId, purpose);
   assertTempAuthRequest(plan, method, url);
   const adminCreate = url === plan[1].url;
   const passwordGrant = url === plan[3].url;
-  const usesSession = url === plan[4].url || url === plan[5].url;
+  const refreshGrant = purpose === TEMP_AUTH_REFRESH_PURPOSE && url === plan[4].url;
+  const usesSession = url === plan[plan.length - 4].url || url === plan[plan.length - 3].url;
   let body = null;
-  if (adminCreate || passwordGrant) {
-    const fields = adminCreate ? ['id', 'email', 'password', 'email_confirm'] : ['email', 'password'];
-    if (typeof requestBody === 'string' && requestBody.length <= 1024) {
+  if (adminCreate || passwordGrant || refreshGrant) {
+    const fields = adminCreate ? ['id', 'email', 'password', 'email_confirm'] :
+      refreshGrant ? ['refresh_token'] : ['email', 'password'];
+    if (typeof requestBody === 'string' && requestBody.length <= (refreshGrant ? 4096 : 1024)) {
       try { body = JSON.parse(requestBody); } catch { /* rejected below */ }
     }
     if (!body || Object.getPrototypeOf(body) !== Object.prototype ||
         Object.keys(body).length !== fields.length || !fields.every(field => Object.hasOwn(body, field)) ||
-        body.email !== seed.email || body.password !== seed.password ||
+        (refreshGrant ? (typeof body.refresh_token !== 'string' || body.refresh_token.length < 16 ||
+          body.refresh_token.length > 2048 || (expectedRefreshToken !== null && body.refresh_token !== expectedRefreshToken)) :
+          (body.email !== seed.email || body.password !== seed.password)) ||
         (adminCreate && (body.id !== seed.userId || body.email_confirm !== true)) ||
         requestBody !== JSON.stringify(body)) {
       throw new Error('TEMP_AUTH_SEED_REQUEST_BODY_MISMATCH');
@@ -56,7 +62,7 @@ export function prepareTempAuthHostedRequest(seed, method, url, requestBody) {
 
   return Object.freeze({
     body,
-    keyKind: passwordGrant || usesSession ? 'publishable' : 'secret',
+    keyKind: passwordGrant || refreshGrant || usesSession ? 'publishable' : 'secret',
     usesSession,
     options: Object.freeze({
       protocol: 'https:', hostname: TEMP_HOST, servername: TEMP_HOST, port: 443,
@@ -68,17 +74,19 @@ export function prepareTempAuthHostedRequest(seed, method, url, requestBody) {
 
 // Called only after the shared budget has recorded dispatch. A jump to
 // cleanup requires the existing seed owner proof, which is scoped to that ordinal.
-export function createTempAuthDispatchSequence(seedUserId, expiresAt, monotonicExpiresAt) {
-  const plan = tempAuthRequestPlan(seedUserId);
+export function createTempAuthDispatchSequence(seedUserId, expiresAt, monotonicExpiresAt,
+  purpose = TEMP_AUTH_ORIGINAL_PURPOSE) {
+  const plan = tempAuthRequestPlan(seedUserId, purpose);
+  const cleanup = plan.length - 2;
   let next = 0;
   return (method, url, canDeleteSeed) => {
     assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
     const matches = entry => entry?.method === method && entry.url === url;
     if (!matches(plan[next])) {
-      if (next < 3 || next >= 6 || !matches(plan[6]) || !canDeleteSeed()) {
+      if (next < 3 || next >= cleanup || !matches(plan[cleanup]) || !canDeleteSeed()) {
         throw new Error('TEMP_AUTH_REQUEST_OUT_OF_ORDER');
       }
-      next = 6;
+      next = cleanup;
     }
     next += 1;
   };
@@ -86,10 +94,10 @@ export function createTempAuthDispatchSequence(seedUserId, expiresAt, monotonicE
 
 export async function dispatchTempAuthHostedRequest({ authority }) {
   const {
-    seed, method, url, body, keyLease, sessionBearer, expiresAt, monotonicExpiresAt, signal,
+    seed, method, url, body, purpose, keyLease, sessionBearer, expiresAt, monotonicExpiresAt, signal,
     assertReceiptCurrent: assertDispatchReceiptCurrent
   } = consumeTempAuthLiveDispatch(authority);
-  const prepared = prepareTempAuthHostedRequest(seed, method, url, body);
+  const prepared = prepareTempAuthHostedRequest(seed, method, url, body, purpose);
   assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
   return useTempAuthOperatorKey(keyLease, prepared.keyKind, key => sendTempAuthRequest({
     prepared, key, sessionBearer, requestBody: body, expiresAt, monotonicExpiresAt,
