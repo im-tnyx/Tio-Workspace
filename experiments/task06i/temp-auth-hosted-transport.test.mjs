@@ -10,7 +10,7 @@ import {
 } from './temp-auth-hosted-transport.mjs';
 import { useTempAuthOperatorKey, withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
 import { TEMP_AUTH_ORIGIN, TEMP_AUTH_REFRESH_PURPOSE, isCanonicalTempAuthRefreshCredential,
-  tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+  parseCanonicalTempAuthRefreshCredential, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 
 const seed = Object.freeze({
   userId: 'bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb',
@@ -23,9 +23,17 @@ const create = { id: seed.userId, email: seed.email, password: seed.password, em
 const grant = { email: seed.email, password: seed.password };
 const prepare = (index, body) => prepareTempAuthHostedRequest(seed, plan[index].method, plan[index].url, body);
 const legacyRefresh = 'abc123def456';
-function modernRefresh(counter) {
-  const raw = Buffer.concat([Buffer.from([0]), Buffer.alloc(16, 0xaa), Buffer.from([counter]),
-    Buffer.alloc(16, counter)]);
+function modernRefresh(counter, sessionId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', signatureByte = 0x55) {
+  let remaining = BigInt(counter);
+  const counterBytes = [];
+  do {
+    let part = Number(remaining & 0x7fn);
+    remaining >>= 7n;
+    if (remaining) part |= 0x80;
+    counterBytes.push(part);
+  } while (remaining);
+  const raw = Buffer.concat([Buffer.from([0]), Buffer.from(sessionId.replaceAll('-', ''), 'hex'),
+    Buffer.from(counterBytes), Buffer.alloc(16, signatureByte)]);
   return Buffer.concat([raw, createHash('sha256').update(raw).digest().subarray(0, 4)]).toString('base64url');
 }
 
@@ -39,6 +47,16 @@ test('refresh credentials admit canonical legacy and modern provider formats onl
     modernRefresh(1).slice(0, -1) + (modernRefresh(1).endsWith('A') ? 'B' : 'A')]) {
     assert.equal(isCanonicalTempAuthRefreshCredential(value), false);
   }
+});
+
+test('modern refresh metadata preserves exact session and BigInt counter without token material', () => {
+  const largeCounter = 9007199254740993n;
+  const parsed = parseCanonicalTempAuthRefreshCredential(modernRefresh(largeCounter));
+  assert.deepEqual(parsed, Object.freeze({ format: 'modern',
+    sessionId: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', counter: largeCounter }));
+  assert.equal(typeof parsed.counter, 'bigint');
+  assert.deepEqual(Object.keys(parsed), ['format', 'sessionId', 'counter']);
+  assert.deepEqual(parseCanonicalTempAuthRefreshCredential(legacyRefresh), Object.freeze({ format: 'legacy' }));
 });
 
 test('C1 prepares only the eight exact HTTPS requests and pins the gateway credential class', () => {

@@ -2,7 +2,7 @@ import { registerConditionalStorageFixtureTransport, getConditionalStorageFixtur
 import { admitInventoryEffects, snapshotInventoryEffectData, snapshotDirectInventoryInput } from './inventory-effect-admission.mjs';
 import { validateSessionRevocationEvidence } from './session-revocation-evidence.mjs';
 import { assertTempAuthResponse, TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE,
-  TEMP_AUTH_REFRESH_PURPOSE, isCanonicalTempAuthRefreshCredential,
+  TEMP_AUTH_REFRESH_PURPOSE, parseCanonicalTempAuthRefreshCredential,
   tempAuthProbesForPurpose } from './temp-auth-pilot-contract.mjs';
 import { createTempAuthDispatchSequence, dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
 import { consumeTempAuthLiveDispatch, inspectTempAuthLiveRun, issueTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
@@ -2186,20 +2186,28 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
     if (tokenExchange && response.status === 200) {
       const token = body?.access_token;
       const claims = decodeOfflineJwtClaims(token);
+      const refreshInfo = parseCanonicalTempAuthRefreshCredential(body?.refresh_token);
+      const credentialSessionMatches = refreshInfo?.format === 'legacy' ||
+        refreshInfo?.sessionId === claims?.session_id;
+      const predecessor = pilotSession?.refreshInfo;
+      const rotationAdvances = predecessor?.format === 'legacy' ||
+        (predecessor?.format === 'modern' && refreshInfo?.format === 'modern' &&
+          refreshInfo.counter > predecessor.counter);
       const proven = claims?.sub === pilot.seed.userId && typeof claims.session_id === 'string' &&
           validateUuid(claims.session_id) && claims.iss === TEMP_AUTH_ORIGIN + '/auth/v1' &&
           Number.isSafeInteger(claims.iat) && Number.isSafeInteger(claims.exp) &&
           claims.exp > claims.iat && claims.exp - claims.iat <= 300 &&
           body?.user?.id === pilot.seed.userId &&
-          isCanonicalTempAuthRefreshCredential(body?.refresh_token) &&
+          refreshInfo && credentialSessionMatches &&
           (passwordExchange || (pilotSession && claims.session_id === pilotSession.id &&
-            body.refresh_token !== pilotSession.refreshToken &&
+            body.refresh_token !== pilotSession.refreshToken && rotationAdvances &&
             (claims.amr_authenticated === true || claims.amr_authenticated === 'true') &&
             hasOwnPasswordAmr(claims.amr)));
-      if (refreshExchange && !proven) throw new Error('TEMP_AUTH_REFRESH_RESPONSE_UNPROVEN');
+      if (!proven) throw new Error(passwordExchange
+        ? 'TEMP_AUTH_PASSWORD_RESPONSE_UNPROVEN' : 'TEMP_AUTH_REFRESH_RESPONSE_UNPROVEN');
       if (proven) {
         pilotSession = { id: claims.session_id, tokenDigest: crypto.createHash('sha256').update(token).digest('hex'),
-          refreshToken: body.refresh_token };
+          refreshToken: body.refresh_token, refreshInfo };
       }
     }
     return response;
@@ -2288,7 +2296,9 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
       const prepared = prepareTempAuthHostedRequest(pilot.seed, method, urlStr,
         ownSchemaMeta(opts, 'body', null), pilot.purpose, pilotSession?.refreshToken ?? null);
       if (pilot.purpose === TEMP_AUTH_REFRESH_PURPOSE &&
-          urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=refresh_token' && !pilotSession) {
+          urlStr === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=refresh_token' &&
+          (!pilotSession || (pilotSession.refreshInfo?.format === 'modern' &&
+            pilotSession.refreshInfo.sessionId !== pilotSession.id))) {
         throw new Error('TEMP_AUTH_REFRESH_PROVENANCE_UNVERIFIED');
       }
       pilotBody = prepared.body;

@@ -9,12 +9,14 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { dispatchTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
+import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 import { reopenOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
 import {
   createTempAuthDispatchReceiptStore, rehearseTempAuthLiveAdmission, tempAuthLivePayload,
   tempAuthPreflightDigest, verifyTempAuthLiveAuthorization
 } from './temp-auth-live-admission.mjs';
-import { TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE } from './temp-auth-pilot-contract.mjs';
+import { TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE,
+  parseCanonicalTempAuthRefreshCredential } from './temp-auth-pilot-contract.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const keys = generateKeyPairSync('ed25519');
@@ -188,10 +190,26 @@ test('HOOK-02 requires a separate signed purpose and completes one rotated refre
   journal.close();
 });
 
+test('modern synthetic credentials embed the matching password and refreshed JWT session UUID', () => {
+  const seed = { userId: 'bbbbbbbb-bbbb-4bbb-abbb-bbbbbbbbbbbb',
+    email: 'synthetic@example.invalid', password: 'synthetic-offline-seed' };
+  for (const fault of ['none', 'refresh-modern-rotation', 'refresh-large-counter-advance']) {
+    const fixture = createTempAuthPilotFixture(seed, fault, TEMP_AUTH_REFRESH_PURPOSE);
+    for (const index of [3, 4]) {
+      const body = fixture.routes[index].json;
+      const claims = JSON.parse(Buffer.from(body.access_token.split('.')[1], 'base64url').toString('utf8'));
+      const metadata = parseCanonicalTempAuthRefreshCredential(body.refresh_token);
+      assert.equal(metadata.format, 'modern');
+      assert.equal(metadata.sessionId, claims.session_id);
+    }
+  }
+});
+
 for (const [purpose, fault, requests] of [
   ['TEMP_AUTH_HOOK_01_SESSION_01', 'legacy-password', 8],
   [TEMP_AUTH_REFRESH_PURPOSE, 'refresh-legacy-rotation', 9],
-  [TEMP_AUTH_REFRESH_PURPOSE, 'refresh-legacy-upgrade', 9]
+  [TEMP_AUTH_REFRESH_PURPOSE, 'refresh-legacy-upgrade', 9],
+  [TEMP_AUTH_REFRESH_PURPOSE, 'refresh-large-counter-advance', 9]
 ]) {
   test(`provider-compatible ${fault} completes the exact signed offline purpose`, async t => {
     const s = setup(t, purpose);
@@ -207,9 +225,27 @@ for (const [purpose, fault, requests] of [
   });
 }
 
+test('foreign-session initial modern credential cannot reach refresh dispatch', async t => {
+  const s = setup(t, TEMP_AUTH_REFRESH_PURPOSE);
+  const io = tty();
+  const result = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, s.execution,
+    'refresh-initial-foreign-session', io.input, io.output);
+  assert.equal(result.status, 'RECOVERY_REQUIRED');
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, runId: s.base.runId,
+    projectRef: TEMP_AUTH_PROJECT });
+  try {
+    const report = journal.report();
+    assert.equal(report.status, 'RECOVERY_REQUIRED');
+    assert.ok(report.attempts.length <= 4);
+    assert.deepEqual(report.attempts.filter(attempt => attempt.kind === 'auth_effect').map(attempt => attempt.ordinal), [4]);
+  } finally { journal.close(); }
+});
+
 for (const fault of ['refresh-wrong-id', 'refresh-wrong-session', 'refresh-wrong-issuer',
   'refresh-long-ttl', 'refresh-missing-amr', 'refresh-unrotated', 'refresh-ambiguous', 'refresh-lost',
-  'refresh-whitespace', 'refresh-surrounded', 'refresh-missing', 'refresh-oversized', 'refresh-malformed']) {
+  'refresh-whitespace', 'refresh-surrounded', 'refresh-missing', 'refresh-oversized', 'refresh-malformed',
+  'refresh-replacement-foreign-session', 'refresh-same-counter', 'refresh-different-bytes-same-counter',
+  'refresh-decreasing-counter', 'refresh-large-counter-stale', 'refresh-modern-to-legacy']) {
   test(`HOOK-02 fails closed after ${fault} without replay or terminal cleanup`, async t => {
     const s = setup(t, TEMP_AUTH_REFRESH_PURPOSE);
     const auth = s.authorization();

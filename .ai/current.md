@@ -4,7 +4,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **H6-C1 Gate 2 MERGED · Gate 3A MERGED · Gate 3B HOOK-01/SESSION-01 TEMP pilot PASS.** Hosted verification **2/18**, immediate access-token invalidation and atomic conditional deletion **UNVERIFIED**, further LIVE **BLOCKED**, Production Real Auth **STRICT NO-GO**. PR #56 HOOK-02 offline implementation is under P2 remediation and exact-HEAD re-review; no HOOK-02 hosted result. |
+| Status | **H6-C1 Gate 2 MERGED · Gate 3A MERGED · Gate 3B HOOK-01/SESSION-01 TEMP pilot PASS.** Hosted verification **2/18**, immediate access-token invalidation and atomic conditional deletion **UNVERIFIED**, further LIVE **BLOCKED**, Production Real Auth **STRICT NO-GO**. PR #56 P2-A/B were independently accepted; P2-C session/counter binding is under offline remediation and exact-HEAD review. No HOOK-02 hosted result. |
 | Active Task | [Gate 3B hosted closeout and HOOK-02 offline scope](tasks/auth/local-20261128-task06i-b1-h6-c1-gate3a-launcher.md#gate-3b-hosted-closeout-and-hook-02-offline-scope). |
 | Active Scope / Owner | Codex root owns the focused HOOK-02 offline implementation and PR. Preserve all three consumed TEMP journals. A later hosted pilot requires a separately approved merged runtime, fresh trust binding, preflight, run ID and owner signature. |
 | Last H3 follow-up commit | Codex root / approved feature HEAD `8ab4c0e2fc80e940f94d1bee443db8fad0f82efc` (historical PR #45 head, not a mutable current-HEAD pointer). |
@@ -50,7 +50,7 @@ Owner additionally requested **Platform, OS version, App build, Avatar, Plan** o
 
 ## Next safe action
 
-Complete focused P2 refresh-credential remediation on [PR #56](https://github.com/im-tnyx/Tio-Workspace/pull/56) and request formal independent exact-HEAD `im-tio` re-review. Keep both review threads open pending technical acceptance. Do not merge or run another hosted pilot under this authorization. [Current evidence and bounded request plan](tasks/auth/local-20261128-task06i-b1-h6-c1-gate3a-launcher.md#gate-3b-hosted-closeout-and-hook-02-offline-scope)
+Complete focused P2-C session/counter remediation on [PR #56](https://github.com/im-tnyx/Tio-Workspace/pull/56) and request formal independent exact-HEAD `im-tio` re-review. P2-A/B threads were resolved after technical acceptance; keep P2-C open. Do not merge or run another hosted pilot under this authorization. [Current evidence and bounded request plan](tasks/auth/local-20261128-task06i-b1-h6-c1-gate3a-launcher.md#gate-3b-hosted-closeout-and-hook-02-offline-scope)
 
 Task 06I-B1-H1 was completed and squash-merged into `main` via PR #37 at `cd4ce0ac16953af23b5feb30dc48a102ae6d8f48` (independent reviewer `im-tio` approved exact HEAD `131589d57b02598ae0e3f07e2e83ad53c70a37da`; 62/62 review threads resolved; 5/5 PR checks and 4/4 post-merge push checks succeeded). Local and remote H1 branches were safely deleted.
 

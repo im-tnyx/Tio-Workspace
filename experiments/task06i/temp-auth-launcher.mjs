@@ -36,7 +36,10 @@ const FAULTS = new Set(['none', 'preexisting', 'generic-404', 'unreadable-404', 
   'refresh-wrong-id', 'refresh-wrong-session', 'refresh-wrong-issuer', 'refresh-long-ttl',
   'refresh-missing-amr', 'refresh-unrotated', 'refresh-lost', 'refresh-ambiguous',
   'legacy-password', 'refresh-legacy-rotation', 'refresh-modern-rotation', 'refresh-legacy-upgrade',
-  'refresh-whitespace', 'refresh-surrounded', 'refresh-missing', 'refresh-oversized', 'refresh-malformed']);
+  'refresh-whitespace', 'refresh-surrounded', 'refresh-missing', 'refresh-oversized', 'refresh-malformed',
+  'refresh-initial-foreign-session', 'refresh-replacement-foreign-session', 'refresh-same-counter',
+  'refresh-different-bytes-same-counter', 'refresh-decreasing-counter', 'refresh-large-counter-advance',
+  'refresh-large-counter-stale', 'refresh-modern-to-legacy']);
 
 export function readTempAuthRuntimeIdentity() {
   const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -91,9 +94,19 @@ function verifiedAuthorization(rawAuthorization, trust, { runId, runtime }, now)
   };
 }
 
-function syntheticModernRefreshCredential(counter) {
-  const raw = Buffer.concat([Buffer.from([0]), Buffer.from('aaaaaaaaaaaa4aaaaaaaaaaaaaaaaaaa', 'hex'),
-    Buffer.from([counter]), Buffer.alloc(16, counter)]);
+function syntheticModernRefreshCredential(counter, sessionId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', signatureByte = null) {
+  let remaining = BigInt(counter);
+  if (remaining < 0n || remaining > 0x7fffffffffffffffn) throw new Error('INVALID_SYNTHETIC_COUNTER');
+  const encodedCounter = [];
+  do {
+    let part = Number(remaining & 0x7fn);
+    remaining >>= 7n;
+    if (remaining) part |= 0x80;
+    encodedCounter.push(part);
+  } while (remaining);
+  const fill = signatureByte ?? Number(BigInt(counter) & 0xffn);
+  const raw = Buffer.concat([Buffer.from([0]), Buffer.from(sessionId.replaceAll('-', ''), 'hex'),
+    Buffer.from(encodedCounter), Buffer.alloc(16, fill)]);
   return Buffer.concat([raw, createHash('sha256').update(raw).digest().subarray(0, 4)]).toString('base64url');
 }
 
@@ -125,14 +138,26 @@ export function createTempAuthPilotFixture(seed, fault, purpose = TEMP_AUTH_ORIG
   const okUser = { id: seed.userId, email: seed.email };
   const missing = { status: 404, json: { code: 'user_not_found' } };
   const legacy = ['legacy-password', 'refresh-legacy-rotation', 'refresh-legacy-upgrade'].includes(fault);
-  const initialRefresh = legacy ? 'abc123def456' : syntheticModernRefreshCredential(1);
+  const sessionId = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+  const foreignSessionId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const largeCounter = 9007199254740992n;
+  const initialCounter = fault === 'refresh-decreasing-counter' ? 2n :
+    ['refresh-large-counter-advance', 'refresh-large-counter-stale'].includes(fault) ? largeCounter : 1n;
+  const initialRefresh = legacy ? 'abc123def456' : syntheticModernRefreshCredential(initialCounter,
+    fault === 'refresh-initial-foreign-session' ? foreignSessionId : sessionId);
+  const nextCounter = fault === 'refresh-same-counter' || fault === 'refresh-different-bytes-same-counter'
+    ? initialCounter : fault === 'refresh-decreasing-counter' || fault === 'refresh-large-counter-stale'
+      ? initialCounter - 1n : initialCounter + 1n;
   const replacementRefresh = fault === 'refresh-unrotated' ? initialRefresh :
     fault === 'refresh-legacy-rotation' ? 'def456abc123' :
+      fault === 'refresh-modern-to-legacy' ? 'def456abc123' :
       fault === 'refresh-whitespace' ? ' '.repeat(52) :
         fault === 'refresh-surrounded' ? ` ${initialRefresh} ` :
           fault === 'refresh-oversized' ? 'a'.repeat(2049) :
             fault === 'refresh-malformed' ? 'malformed!credential' :
-              syntheticModernRefreshCredential(2);
+              syntheticModernRefreshCredential(nextCounter,
+                fault === 'refresh-replacement-foreign-session' ? foreignSessionId : sessionId,
+                fault === 'refresh-different-bytes-same-counter' ? 0x7e : null);
   const plan = tempAuthRequestPlan(seed.userId, purpose);
   const route = (index, spec) => ({ method: plan[index].method, urlEquals: plan[index].url, ...spec });
   return {
