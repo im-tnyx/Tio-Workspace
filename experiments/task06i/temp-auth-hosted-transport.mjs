@@ -4,7 +4,7 @@ import { REQUEST_INTERVAL_MS } from './offline-recovery-journal.mjs';
 import { assertRunRequestNotAborted } from './run-request-budget.mjs';
 import { TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
   assertTempAuthRequest, assertTempAuthResponse, isCanonicalTempAuthRefreshCredential,
-  tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+  tempAuthBypassRehearsalPlan, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { useTempAuthOperatorKey } from './temp-auth-operator-credentials.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
 import { consumeTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
@@ -71,6 +71,16 @@ export function prepareTempAuthHostedRequest(seed, method, url, requestBody, pur
       rejectUnauthorized: true, maxHeaderSize: 16 * 1024
     })
   });
+}
+
+// Validate the full inert request without creating a native dispatch receipt.
+export function assertTempAuthBypassFixtureRequest(purpose, identity, ordinal, request) {
+  const exact = tempAuthBypassRehearsalPlan(purpose, identity)[ordinal - 1];
+  if (!Number.isInteger(ordinal) || !exact || !request ||
+      Object.keys(request).length !== 4 ||
+      ['method', 'url', 'keyKind', 'body'].some(field => !Object.hasOwn(request, field) || request[field] !== exact[field])) {
+    throw new Error('TEMP_AUTH_BYPASS_REQUEST_MISMATCH');
+  }
 }
 
 // Called only after the shared budget has recorded dispatch. A jump to

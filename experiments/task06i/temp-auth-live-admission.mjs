@@ -5,10 +5,10 @@ import { userInfo } from 'node:os';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOfflineRecoveryJournal, recoveryOptions, requireOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
-import { runTempAuthLivePilot } from './hosted-probe-runner.mjs';
+import { runTempAuthBypassRehearsal, runTempAuthLivePilot } from './hosted-probe-runner.mjs';
 import { readTempAuthRuntimeIdentity } from './temp-auth-launcher.mjs';
 import { TEMP_AUTH_PROJECT, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
-  tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+  isTempAuthBypassRehearsal, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
 import { assertRunRequestNotAborted } from './run-request-budget.mjs';
 import { withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
@@ -93,6 +93,10 @@ export function tempAuthPreflightDigest(raw) {
 }
 
 export function verifyTempAuthLiveAuthorization(raw, rawTrust, observed, now) {
+  return verifyAuthorization(raw, rawTrust, observed, now, false);
+}
+
+function verifyAuthorization(raw, rawTrust, observed, now, allowInertBypass) {
   const trust = exact(rawTrust, trustFields);
   const { statement: rawStatement, signature, preflight } = exact(raw, ['statement', 'signature', 'preflight']);
   const payload = tempAuthLivePayload(rawStatement);
@@ -101,7 +105,8 @@ export function verifyTempAuthLiveAuthorization(raw, rawTrust, observed, now) {
   const expiresAt = utc(s.expiresAt);
   const observedAt = utc(s.preflightAt);
   if (s.projectRef !== TEMP_AUTH_PROJECT ||
-      ![TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE].includes(s.purpose) ||
+      !([TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE].includes(s.purpose) ||
+        (allowInertBypass && isTempAuthBypassRehearsal(s.purpose))) ||
       !runIdPattern.test(s.runId) || !/^[A-Za-z0-9_.-]{1,80}$/.test(s.operator) ||
       s.operator !== trust.operator || s.operator !== observed.operator ||
       ![s.reviewedHead, s.mergedHead, s.baseHead, s.tree].every(value => sha40.test(value)) ||
@@ -243,7 +248,7 @@ export function consumeTempAuthLiveDispatch(receipt, mode = 'https') {
 async function executeAdmittedRun(raw, trust, options) {
   const now = Date.now();
   const monotonic = performance.now();
-  const verified = verifyTempAuthLiveAuthorization(raw, trust, options.readExecution(), now);
+  const verified = verifyAuthorization(raw, trust, options.readExecution(), now, options.fixtureFault !== null);
   const state = { ...verified, trust, readExecution: options.readExecution, fixtureFault: options.fixtureFault,
     monotonicExpiresAt: monotonic + (verified.expiresAt - now), lastOrdinal: 0, dispatched: 0 };
   assertFresh(state);
@@ -259,7 +264,9 @@ async function executeAdmittedRun(raw, trust, options) {
     const passed = inputBudget > 0 && await withTempAuthOperatorKeys(verified.bindings, async keyLease => {
       assertFresh(state);
       liveRuns.set(capability, Object.assign(state, { journal, keyLease }));
-      return runTempAuthLivePilot(capability);
+      return isTempAuthBypassRehearsal(state.purpose)
+        ? runTempAuthBypassRehearsal(capability)
+        : runTempAuthLivePilot(capability);
     }, options.input, options.output, AbortSignal.timeout(Math.max(1, Math.floor(inputBudget)))).catch(() => false);
     let report;
     try { report = journal.report(); } catch { report = null; }
@@ -267,8 +274,12 @@ async function executeAdmittedRun(raw, trust, options) {
     return { runId: verified.runId, recoveryOperator: verified.operator,
       status: clean ? (state.fixtureFault === null
         ? (state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'TEMP_AUTH_REFRESH_PILOT_PASS' : 'TEMP_AUTH_PILOT_PASS')
-        : (state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'OFFLINE_HOOK02_PASS' : 'OFFLINE_GATE3A_PASS')) : 'RECOVERY_REQUIRED',
-      dispatchesAdmitted: state.dispatched, consumed: report?.consumed ?? null };
+        : (isTempAuthBypassRehearsal(state.purpose) ? 'OFFLINE_BYPASS_PASS' :
+          state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'OFFLINE_HOOK02_PASS' : 'OFFLINE_GATE3A_PASS')) : 'RECOVERY_REQUIRED',
+      dispatchesAdmitted: isTempAuthBypassRehearsal(state.purpose)
+        ? (report?.attempts ?? []).filter(attempt => attempt.dispatchedAt !== null).length
+        : state.dispatched,
+      consumed: report?.consumed ?? null };
   } finally {
     liveRuns.delete(capability);
     journal.close();

@@ -3,8 +3,12 @@ import { admitInventoryEffects, snapshotInventoryEffectData, snapshotDirectInven
 import { validateSessionRevocationEvidence } from './session-revocation-evidence.mjs';
 import { assertTempAuthResponse, TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE,
   TEMP_AUTH_REFRESH_PURPOSE, parseCanonicalTempAuthRefreshCredential,
-  tempAuthProbesForPurpose } from './temp-auth-pilot-contract.mjs';
-import { createTempAuthDispatchSequence, dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
+  tempAuthProbesForPurpose, isTempAuthBypassRehearsal, tempAuthBypassRehearsalPlan,
+  TEMP_AUTH_OTP_REHEARSAL, TEMP_AUTH_SIGNUP_REHEARSAL, TEMP_AUTH_RECOVERY_REHEARSAL,
+  assertTempAuthBypassRejection, assertTempAuthBypassIdentityEvidence,
+  assertTempAuthRecoveryHookEvidence } from './temp-auth-pilot-contract.mjs';
+import { assertTempAuthBypassFixtureRequest, assertTempAuthDispatchDeadline, createTempAuthDispatchSequence,
+  dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest, readTempAuthHostedResponse } from './temp-auth-hosted-transport.mjs';
 import { consumeTempAuthLiveDispatch, inspectTempAuthLiveRun, issueTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 // Hosted Probe Runner Specification & Harness for Task 06I-B1-H0-R2
@@ -28,8 +32,8 @@ import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { executeRunBudgetRequest, getRunRequestBudget, isRunRequestAdmissionFailure } from './run-request-budget.mjs';
-import { journalForRun, journalProtectingSeed, recoveryOptions } from './offline-recovery-journal.mjs';
+import { assertRunRequestNotAborted, executeRunBudgetRequest, getRunRequestBudget, isRunRequestAdmissionFailure } from './run-request-budget.mjs';
+import { journalForRun, journalProtectingSeed, recoveryOptions, requireOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
 import { types as utilTypes } from 'node:util';
 import { PREFLIGHT_REQUIREMENTS, EXPECTED_REQUIREMENT_IDS } from './preflight-evaluator.mjs';
 
@@ -2093,6 +2097,176 @@ function validateDispatcherFixtureTiming(spec) {
 const TEMP_AUTH_FIXTURE_SCOPE = new WeakMap();
 const TEMP_AUTH_LIVE_TRANSPORTS = new WeakMap();
 const TEMP_AUTH_LIVE_CONTEXT = new AsyncLocalStorage();
+
+const TEMP_AUTH_BYPASS_FAULTS = new Set(['none', 'legacy', 'preexisting', 'anti-enumeration', 'token-issued',
+  'wrong-code', 'conflicting-code', 'duplicate-key', 'malformed', 'unreadable',
+  'unexpected-user', 'unexpected-session', 'email-effect', 'missing-hook', 'foreign-hook',
+  'wrong-seed', 'cleanup-failed', 'cancel-before-dispatch', 'cancel-after-dispatch', 'lost-response']);
+
+// These byte responses and independent observations are local fixture data.
+// There is no I/O callback or URL supplied by the caller.
+function tempAuthBypassFixture(purpose, identity, fault) {
+  const recovery = purpose === TEMP_AUTH_RECOVERY_REHEARSAL;
+  let users = fault === 'preexisting' ? 1 : 0;
+  let sessions = 0;
+  let emailEffects = 0;
+  let hook = null;
+  const requestId = crypto.randomUUID();
+  const reply = (status, body) => ({ status, bytes: Buffer.from(JSON.stringify(body)) });
+  return {
+    identity(phase) {
+      const { projectRef, runId, userId, email } = identity;
+      return { projectRef, runId, userId, email, phase, users, sessions, emailEffects };
+    },
+    hook() { return hook; },
+    response(ordinal) {
+      if (recovery) {
+        if (ordinal === 1 || ordinal === 6) return reply(404, { code: 'user_not_found' });
+        if (ordinal === 2) {
+          users = 1;
+          return reply(200, { id: identity.userId, email: identity.email });
+        }
+        if (ordinal === 3) return reply(200, {
+          id: fault === 'wrong-seed' ? crypto.randomUUID() : identity.userId, email: identity.email
+        });
+        if (ordinal === 5) {
+          if (fault === 'cleanup-failed') return reply(500, { code: 'unexpected_failure' });
+          users = 0;
+          return reply(200, {});
+        }
+      }
+      let status = 422;
+      let code = purpose === TEMP_AUTH_OTP_REHEARSAL ? 'email_provider_disabled' : 'signup_disabled';
+      let message = purpose === TEMP_AUTH_SIGNUP_REHEARSAL
+        ? 'Signups not allowed for this instance' : 'Login with magic link is disabled';
+      if (recovery) {
+        status = 500;
+        code = 'unexpected_failure';
+        message = 'Error running hook URI: pg-functions://postgres/private_auth/send_email_hook';
+        if (fault !== 'missing-hook') hook = {
+          projectRef: identity.projectRef, runId: identity.runId, email: identity.email,
+          userId: fault === 'foreign-hook' ? crypto.randomUUID() : identity.userId, requestId,
+          hookUri: 'pg-functions://postgres/private_auth/send_email_hook', action: 'recovery', sqlState: '42501',
+          message: 'send_email_hook: native recovery email dispatch suppressed by security policy', success: false
+        };
+      }
+      if (fault === 'unexpected-user') users++;
+      if (fault === 'unexpected-session' || fault === 'token-issued') sessions++;
+      if (fault === 'email-effect') emailEffects++;
+      if (fault === 'lost-response') throw new Error('TEMP_AUTH_BYPASS_FIXTURE_RESPONSE_LOST');
+      if (fault === 'anti-enumeration') return reply(200, {});
+      if (fault === 'token-issued') return reply(200, { access_token: 'offline-fixture' });
+      if (fault === 'wrong-code') return reply(status, { code: 'validation_failed', message });
+      if (fault === 'conflicting-code') return reply(status, { code, error_code: 'validation_failed', message });
+      if (fault === 'duplicate-key') return { status, bytes: Buffer.from('{"code":"wrong","code":"right"}') };
+      if (fault === 'malformed') return { status, bytes: Buffer.from('{"code":') };
+      if (fault === 'unreadable') return { status, bytes: Buffer.from([0xff]) };
+      const result = fault === 'legacy' ? reply(status, { code: status, error_code: code, msg: message })
+        : reply(status, { code, message });
+      return { ...result, requestId };
+    }
+  };
+}
+
+export async function runTempAuthBypassRehearsal(capability) {
+  const { journal, purpose, expiresAt, monotonicExpiresAt, fixtureFault } = inspectTempAuthLiveRun(capability);
+  const durable = requireOfflineRecoveryJournal(journal);
+  if (!isTempAuthBypassRehearsal(purpose) || !TEMP_AUTH_BYPASS_FAULTS.has(fixtureFault) ||
+      durable.state.liveAdmission?.wire !== 'inert') throw new Error('TEMP_AUTH_BYPASS_INERT_REQUIRED');
+  const projectRef = HARDCODED_TEMP_REF;
+  const runId = journal.runId;
+  // The signed UUID is also the fixture identity, so a reopened journal can
+  // be reconciled to the exact identity even after a crash.
+  const userId = runId.slice(3);
+  const identity = Object.freeze({ projectRef, runId, userId,
+    email: `tio-test-h5-${userId}@proof.invalid`,
+    password: crypto.randomBytes(24).toString('base64url') + 'aA1!' });
+  const plan = tempAuthBypassRehearsalPlan(purpose, identity);
+  const provider = tempAuthBypassFixture(purpose, identity, fixtureFault);
+  const recovery = purpose === TEMP_AUTH_RECOVERY_REHEARSAL;
+  const budget = getRunRequestBudget({ projectRef, runId });
+  const controller = new AbortController();
+  const { signal } = controller;
+  const assertCurrent = () => {
+    assertRunRequestNotAborted(signal);
+    assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
+  };
+  const observeIdentity = (phase, users) =>
+    assertTempAuthBypassIdentityEvidence(provider.identity(phase), { ...identity, phase, users });
+  assertCurrent();
+  observeIdentity('before', 0);
+  if (fixtureFault === 'cancel-before-dispatch') controller.abort();
+  assertCurrent();
+  // One durable obligation covers unexpected user, session and email effects
+  // for the exact identity. A crash preserves it before any fixture dispatch.
+  const key = durable.volatile('auth', 'native-rejection:' + purpose + ':' + identity.email);
+  const effects = [];
+  let owned = false;
+  let suppressionVerified = false;
+  for (const [index, request] of plan.entries()) {
+    const ordinal = index + 1;
+    const isProbe = ordinal === (recovery ? 4 : 1);
+    if (recovery && ordinal === 5 && (!owned || !suppressionVerified)) {
+      throw new Error('TEMP_AUTH_BYPASS_FIXTURE_CLEANUP_BLOCKED');
+    }
+    assertCurrent();
+    assertTempAuthBypassFixtureRequest(purpose, identity, ordinal, request);
+    const effect = request.method !== 'GET';
+    const ticket = await budget.beginRequest({
+      kind: effect ? 'auth_effect' : 'read',
+      category: isProbe ? 'probe' : ordinal <= 3 ? 'auxiliary' : 'cleanup',
+      resourceKey: key, signal, dispatchDeadline: expiresAt, monotonicDeadline: monotonicExpiresAt
+    });
+    let outcome = 'failed';
+    let status = null;
+    let bytes;
+    try {
+      if (budget.requestOrdinal(ticket) !== ordinal) throw new Error('TEMP_AUTH_BYPASS_ORDINAL_MISMATCH');
+      if (isProbe && fixtureFault === 'cancel-after-dispatch') controller.abort();
+      assertCurrent();
+      const response = provider.response(ordinal);
+      ({ status, bytes } = response);
+      if (isProbe) {
+        assertTempAuthBypassRejection(purpose, status, bytes);
+        if (recovery) {
+          assertTempAuthRecoveryHookEvidence(provider.hook(), { ...identity, requestId: response.requestId });
+          observeIdentity('after-recovery', 1);
+          suppressionVerified = true;
+        }
+      } else {
+        const parsed = await readTempAuthHostedResponse({
+          options: { method: request.method, path: request.url.slice(TEMP_AUTH_ORIGIN.length) }
+        }, { statusCode: status, async *[Symbol.asyncIterator]() { yield bytes; } });
+        const expectedStatus = ordinal === 1 || ordinal === 6 ? 404 : 200;
+        if (status !== expectedStatus) throw new Error('TEMP_AUTH_BYPASS_FIXTURE_SEED_STATUS');
+        if (ordinal === 2 || ordinal === 3) {
+          const body = await parsed.json();
+          if (body?.id !== userId || body?.email !== identity.email) {
+            throw new Error('TEMP_AUTH_BYPASS_FIXTURE_SEED_OWNERSHIP');
+          }
+          if (ordinal === 3) {
+            observeIdentity('owned', 1);
+            owned = true;
+          }
+        }
+      }
+      assertCurrent();
+      if (effect) effects.push(ordinal);
+      outcome = 'success';
+    } finally {
+      bytes?.fill(0);
+      budget.completeRequest(ticket, signal.aborted ? 'cancelled_after_dispatch' : outcome, null, status);
+    }
+  }
+  assertCurrent();
+  observeIdentity('after', 0);
+  // This resolution is minted only for the isolated fixture. Hosted cleanup
+  // still uses its existing seed ownership and provider reconciliation gates.
+  const receipt = Object.freeze(Object.create(null));
+  LIVE_RESOLUTION_RECEIPTS.set(receipt, { handle: journal, keys: [key], attempts: effects });
+  durable.resolveLive(receipt);
+  return durable.finish();
+}
 
 export async function runTempAuthLivePilot(live) {
   const { journal, purpose, expiresAt, monotonicExpiresAt, fixtureFault } = inspectTempAuthLiveRun(live);
