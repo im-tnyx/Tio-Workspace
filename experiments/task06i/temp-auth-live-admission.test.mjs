@@ -8,6 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { registerHooks } from 'node:module';
+import { socketScenario } from './temp-auth-management-socket.fixture.mjs';
 import { assertTempAuthBypassFixtureRequest, dispatchTempAuthHostedRequest,
   prepareTempAuthHostedRequest, readAuthenticatedTempAuthBypassIdentity } from './temp-auth-hosted-transport.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
@@ -26,6 +28,157 @@ const keys = generateKeyPairSync('ed25519');
 const synthetic = ['publishable', 'secret'].map(kind => ['sb', kind, 'localFixtureOnly12345678'].join('_'));
 const evidenceCredential = 'localFixtureOnlyEvidence12345678';
 const evidenceDigest = hash(evidenceCredential);
+
+// Only this module's private test graph exposes the common signed-run entry.
+// Permanently bind its native transport to the memory socket, even after the
+// loader is removed. The ordinary launcher and its receipt stores stay separate.
+async function loadSocketTestAdmission() {
+  const marker = '?offline-management-' + randomUUID();
+  const admission = new URL('./temp-auth-live-admission.mjs', import.meta.url).href + marker;
+  const socketModule = new URL('./temp-auth-management-socket.fixture.mjs', import.meta.url).href;
+  const hooks = registerHooks({
+    resolve(specifier, context, next) {
+      if (context.parentURL?.endsWith(marker)) {
+        if (specifier === 'node:https') return { url: socketModule, shortCircuit: true };
+        if (specifier.startsWith('./')) {
+          return { url: new URL(specifier, context.parentURL).href + marker, shortCircuit: true };
+        }
+      }
+      return next(specifier, context);
+    },
+    load(url, context, next) {
+      const loaded = next(url, context);
+      if (url !== admission) return loaded;
+      const instrumentation = `
+        export { executeAdmittedRun };
+        let consumedEvidenceReceipt;
+        const consumeOnce = consumeTempAuthBypassEvidenceDispatch;
+        consumeTempAuthBypassEvidenceDispatch = receipt => {
+          const dispatch = consumeOnce(receipt);
+          consumedEvidenceReceipt = receipt;
+          return dispatch;
+        };
+        export function replayConsumedEvidence() {
+          return readAuthenticatedTempAuthBypassIdentity(consumedEvidenceReceipt);
+        }
+      `;
+      return { ...loaded, source: Buffer.from(loaded.source).toString() + instrumentation };
+    }
+  });
+  try { return await import(admission); }
+  finally { hooks.deregister(); }
+}
+
+test('native Management evidence over in-memory HTTPS', async t => {
+  const native = await loadSocketTestAdmission();
+  const management = 'api.supabase.com';
+  const authHost = TEMP_AUTH_PROJECT + '.supabase.co';
+  const sqlDigest = 'e165a746cdb1c63c7bf6b0039ccfb76baaf4e6a1c5bdbfebd5fc19430e9822eb';
+  const cases = ['accepted', 'redirect', 'wrong-status', 'malformed', 'oversized', 'expired', 'cancelled',
+    'runtime-changed', 'post-ambiguous', 'post-replayed', 'recovery-blocked'];
+  for (const fault of cases) await t.test(fault, async t => {
+    const purpose = fault === 'recovery-blocked' ? TEMP_AUTH_RECOVERY_REHEARSAL : TEMP_AUTH_SIGNUP_REHEARSAL;
+    const s = setup(t, purpose);
+    const envelope = s.authorization({ evidenceDigest });
+    const { runId } = envelope.statement;
+    const userId = runId.slice(3);
+    const email = 'tio-test-h5-' + userId + '@proof.invalid';
+    const io = tty([...synthetic, evidenceCredential]);
+    const sent = [];
+    const opened = [];
+    const nonces = new Set();
+    let firstRow;
+    let drift = false;
+    let controller;
+    if (fault === 'cancelled') {
+      const Original = globalThis.AbortController;
+      t.mock.method(globalThis, 'AbortController', class extends Original {
+        constructor() { super(); controller = this; }
+      });
+    }
+    function beforeSecureConnect() {
+      if (fault === 'accepted' && opened.length === 1) {
+        // The run, phase and lease are still current. Only receipt consumption
+        // prevents this second dispatch before the first socket writes.
+        assert.throws(() => native.replayConsumedEvidence(), /BLOCKED/);
+      }
+      if (fault === 'runtime-changed') drift = true;
+      if (fault === 'expired') t.mock.method(Date, 'now', () => Date.parse(envelope.statement.expiresAt));
+      if (fault === 'cancelled') controller.abort();
+    }
+    function reply(options, headers, body) {
+      sent.push(options.hostname);
+      assert.equal(options.protocol, 'https:');
+      assert.equal(options.servername, options.hostname);
+      assert.equal(options.port, 443);
+      assert.equal(options.rejectUnauthorized, true);
+      assert.equal(options.agent, false);
+      if (options.hostname === authHost) {
+        assert.match(headers, /^POST \/auth\/v1\/signup HTTP\/1\.1\r\n/);
+        assert.equal(headers.includes(evidenceCredential), false);
+        return { status: 422, payload: JSON.stringify({ code: 'signup_disabled', message: 'Signups not allowed for this instance' }) };
+      }
+      assert.equal(options.hostname, management);
+      const path = '/v1/projects/wvdabiwbaavfggcmpizd/database/query/read-only';
+      assert.equal(options.path, path);
+      const lines = headers.split('\r\n');
+      assert.equal(lines[0], 'POST ' + path + ' HTTP/1.1');
+      assert.deepEqual(lines.filter(line => /^host:/i.test(line)).map(line => line.toLowerCase()), ['host: ' + management]);
+      assert.deepEqual(lines.filter(line => /^authorization:/i.test(line)), ['authorization: Bearer ' + evidenceCredential]);
+      assert.equal(/^apikey:/im.test(headers), false);
+      for (const key of synthetic) assert.equal((headers + body).includes(key), false);
+      const parsed = JSON.parse(body);
+      assert.equal(body, JSON.stringify(parsed));
+      assert.deepEqual(Object.keys(parsed), ['query', 'parameters']);
+      assert.equal(hash(parsed.query), sqlDigest);
+      const phase = firstRow ? 'after' : 'before';
+      const nonce = parsed.parameters[6];
+      assert.match(nonce, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+      assert.equal(nonces.has(nonce), false);
+      nonces.add(nonce);
+      assert.deepEqual(parsed.parameters, [TEMP_AUTH_PROJECT, purpose, runId, phase, email, userId, nonce]);
+      const row = { projectRef: TEMP_AUTH_PROJECT, purpose, runId, phase, email, userId, nonce,
+        observedAt: Date.now(), authoritative: true, users: 0, foreignUser: false, sessions: false };
+      if (phase === 'before') firstRow = row;
+      if (fault === 'redirect') return { status: 307, payload: JSON.stringify([row]) };
+      if (fault === 'wrong-status') return { status: 200, payload: JSON.stringify([row]) };
+      if (fault === 'malformed') return { status: 201, payload: '[{' };
+      if (fault === 'oversized') return { status: 201, payload: JSON.stringify([row]).padEnd(8193) };
+      if (fault === 'post-ambiguous' && phase === 'after') return { status: 201, payload: JSON.stringify([row, row]) };
+      return { status: 201, payload: JSON.stringify([fault === 'post-replayed' ? firstRow : row]) };
+    }
+    const dispatch = () => socketScenario.run({ opened, reply, beforeSecureConnect }, () =>
+      native.executeAdmittedRun(envelope, s.trust, { fixtureFault: null, input: io.input, output: io.output,
+        readExecution: () => drift ? { ...s.execution, digest: '0'.repeat(64) } : s.execution }));
+    if (fault === 'recovery-blocked') {
+      await assert.rejects(dispatch(), /AUTHORIZATION_SCOPE/);
+      assert.deepEqual(opened, []);
+      return;
+    }
+    const result = await dispatch();
+    const post = fault.startsWith('post-') || fault === 'accepted';
+    const blockedAtSend = ['expired', 'cancelled', 'runtime-changed'].includes(fault);
+    assert.deepEqual(opened, post ? [management, authHost, management] : [management]);
+    assert.deepEqual(sent, blockedAtSend ? [] : opened);
+    assert.equal(result.consumed, post ? 1 : 0);
+    assert.equal(result.dispatchesAdmitted, post ? 1 : 0);
+    assert.equal(result.evidenceRequestsAdmitted, post ? 2 : 1);
+    assert.equal(result.status, fault === 'accepted' ? 'TEMP_AUTH_NATIVE_REJECTION_PASS' : 'RECOVERY_REQUIRED');
+    const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId });
+    try {
+      const report = journal.report();
+      assert.equal(report.status, fault === 'accepted' ? 'CLEANUP_VERIFIED_SUCCESS' : 'RECOVERY_REQUIRED');
+      assert.equal(report.bypassEvidence.at(-1).outcome, fault === 'accepted' ? 'identity_absent' : 'unproven');
+      assert.equal(report.residual.volatileInventory, fault.startsWith('post-'));
+      if (fault.startsWith('post-')) assert.deepEqual(report.residual.credentialDependent, [1]);
+    } finally { journal.close(); }
+    if (fault === 'accepted') {
+      assert.throws(() => native.replayConsumedEvidence(), /BLOCKED/);
+      await assert.rejects(dispatch(), { code: 'EEXIST' });
+      assert.equal(opened.length, 3);
+    }
+  });
+});
 
 function setup(t, purpose = 'TEMP_AUTH_HOOK_01_SESSION_01') {
   const parent = realpathSync.native(tmpdir());
