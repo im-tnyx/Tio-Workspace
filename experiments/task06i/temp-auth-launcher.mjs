@@ -321,7 +321,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     } else if (args.length === 2 && args[0] === '--live') {
       const result = await launchTempAuthLiveRun(args[1]);
       console.log(JSON.stringify(result));
-      if (!['TEMP_AUTH_PILOT_PASS', 'TEMP_AUTH_REFRESH_PILOT_PASS'].includes(result.status)) process.exitCode = 1;
+      if (!['TEMP_AUTH_PILOT_PASS', 'TEMP_AUTH_REFRESH_PILOT_PASS', 'TEMP_AUTH_NATIVE_REJECTION_PASS'].includes(result.status)) {
+        process.exitCode = 1;
+      }
     } else {
       throw new Error('TEMP_AUTH_LIVE_BLOCKED');
     }

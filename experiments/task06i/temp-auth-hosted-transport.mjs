@@ -2,14 +2,16 @@ import { addAbortListener } from 'node:events';
 import { request } from 'node:https';
 import { REQUEST_INTERVAL_MS } from './offline-recovery-journal.mjs';
 import { assertRunRequestNotAborted } from './run-request-budget.mjs';
-import { TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
-  assertTempAuthRequest, assertTempAuthResponse, isCanonicalTempAuthRefreshCredential,
+import { TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE,
+  assertTempAuthBypassRejection, assertTempAuthRequest, assertTempAuthResponse, classifyTempAuthBypassIdentity,
+  isCanonicalTempAuthRefreshCredential, isTempAuthNativeRejection, prepareTempAuthBypassIdentityQuery,
   tempAuthBypassRehearsalPlan, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { useTempAuthOperatorKey } from './temp-auth-operator-credentials.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
-import { consumeTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
+import { consumeTempAuthBypassEvidenceDispatch, consumeTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
 
 const TEMP_HOST = new URL(TEMP_AUTH_ORIGIN).hostname;
+const MANAGEMENT_HOST = 'api.supabase.com';
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 
@@ -34,6 +36,11 @@ export function assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt) {
 
 export function prepareTempAuthHostedRequest(seed, method, url, requestBody, purpose = TEMP_AUTH_ORIGINAL_PURPOSE,
   expectedRefreshToken = null) {
+  if (isTempAuthNativeRejection(purpose)) {
+    assertTempAuthBypassFixtureRequest(purpose, seed, 1, { method, url, body: requestBody, keyKind: 'publishable' });
+    return Object.freeze({ keyKind: 'publishable', usesSession: false, rejectionPurpose: purpose,
+      options: nativeOptions(TEMP_HOST, method, url.slice(TEMP_AUTH_ORIGIN.length)) });
+  }
   const plan = tempAuthRequestPlan(seed.userId, purpose);
   assertTempAuthRequest(plan, method, url);
   const adminCreate = url === plan[1].url;
@@ -65,15 +72,16 @@ export function prepareTempAuthHostedRequest(seed, method, url, requestBody, pur
     body,
     keyKind: passwordGrant || refreshGrant || usesSession ? 'publishable' : 'secret',
     usesSession,
-    options: Object.freeze({
-      protocol: 'https:', hostname: TEMP_HOST, servername: TEMP_HOST, port: 443,
-      path: url.slice(TEMP_AUTH_ORIGIN.length), method, agent: false,
-      rejectUnauthorized: true, maxHeaderSize: 16 * 1024
-    })
+    options: nativeOptions(TEMP_HOST, method, url.slice(TEMP_AUTH_ORIGIN.length))
   });
 }
 
-// Validate the full inert request without creating a native dispatch receipt.
+function nativeOptions(host, method, path) {
+  return Object.freeze({ protocol: 'https:', hostname: host, servername: host, port: 443, path, method,
+    agent: false, rejectUnauthorized: true, maxHeaderSize: 16 * 1024 });
+}
+
+// Validate the entire request without creating a native dispatch receipt.
 export function assertTempAuthBypassFixtureRequest(purpose, identity, ordinal, request) {
   const exact = tempAuthBypassRehearsalPlan(purpose, identity)[ordinal - 1];
   if (!Number.isInteger(ordinal) || !exact || !request ||
@@ -120,6 +128,16 @@ export async function dispatchTempAuthHostedRequest({ authority }) {
   }, (headers, onResponse) => request({ ...prepared.options, headers }, onResponse)));
 }
 
+export function readAuthenticatedTempAuthBypassIdentity(authority) {
+  const { scope, startedAt, expiresAt, monotonicExpiresAt, signal, check, withKey } =
+    consumeTempAuthBypassEvidenceDispatch(authority);
+  const requestBody = prepareTempAuthBypassIdentityQuery(scope);
+  const prepared = { evidenceScope: scope, startedAt,
+    options: nativeOptions(MANAGEMENT_HOST, 'POST', '/v1/projects/' + TEMP_AUTH_PROJECT + '/database/query/read-only') };
+  return withKey(key => sendTempAuthRequest({ prepared, key, requestBody, expiresAt, monotonicExpiresAt, signal,
+    assertReceiptCurrent: check }, (headers, onResponse) => request({ ...prepared.options, headers }, onResponse)));
+}
+
 export async function readTempAuthHostedResponse(prepared, response) {
   const status = response.statusCode;
   if (!Number.isInteger(status) || status < 200 || status > 599) throw new Error('TEMP_AUTH_HTTPS_STATUS_INVALID');
@@ -131,15 +149,24 @@ export async function readTempAuthHostedResponse(prepared, response) {
       if (!Buffer.isBuffer(chunk)) throw new Error('TEMP_AUTH_HTTPS_RESPONSE_REJECTED');
       chunks.push(chunk);
       size += chunk.length;
-      if (size > MAX_RESPONSE_BYTES) throw new Error('TEMP_AUTH_HTTPS_RESPONSE_LIMIT');
+      const limit = prepared.evidenceScope || prepared.rejectionPurpose ? 8192 : MAX_RESPONSE_BYTES;
+      if (size > limit) throw new Error('TEMP_AUTH_HTTPS_RESPONSE_LIMIT');
     }
     const bytes = Buffer.concat(chunks);
-    let body = null;
-    try { body = bytes.length === 0 ? null : parseTempAuthResponseJson(bytes); }
-    finally { bytes.fill(0); }
-    const ok = status < 300;
-    assertTempAuthResponse(prepared.options.method, TEMP_AUTH_ORIGIN + prepared.options.path, { status, ok, body });
-    return Object.freeze({ status, ok, json: async () => body });
+    try {
+      if (prepared.evidenceScope) {
+        if (status !== 201) throw new Error('TEMP_AUTH_BYPASS_EVIDENCE_STATUS');
+        return classifyTempAuthBypassIdentity(bytes, prepared.evidenceScope, prepared.startedAt, Date.now());
+      }
+      if (prepared.rejectionPurpose) {
+        assertTempAuthBypassRejection(prepared.rejectionPurpose, status, bytes);
+        return Object.freeze({ status });
+      }
+      const body = bytes.length === 0 ? null : parseTempAuthResponseJson(bytes);
+      const ok = status < 300;
+      assertTempAuthResponse(prepared.options.method, TEMP_AUTH_ORIGIN + prepared.options.path, { status, ok, body });
+      return Object.freeze({ status, ok, json: async () => body });
+    } finally { bytes.fill(0); }
   } finally {
     for (const chunk of chunks) chunk.fill(0);
   }
@@ -171,7 +198,13 @@ export async function sendTempAuthRequest({
   let authorization;
   let body;
   try {
-    const headers = { apikey: apiKey, accept: 'application/json' };
+    const headers = { accept: 'application/json' };
+    if (prepared.evidenceScope) {
+      authorization = Buffer.concat([Buffer.from('Bearer ', 'ascii'), apiKey]);
+      headers.authorization = authorization;
+    } else {
+      headers.apikey = apiKey;
+    }
     if (prepared.usesSession) {
       const prefix = 'Bearer ';
       authorization = Buffer.alloc(prefix.length + sessionBearer.length);

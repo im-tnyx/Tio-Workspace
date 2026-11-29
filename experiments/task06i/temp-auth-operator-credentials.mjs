@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 
 const MAX_SECRET_BYTES = 512;
 const KEY_KINDS = Object.freeze({ publishable: 'sb_publishable_', secret: 'sb_secret_' });
+const EVIDENCE_KEY_KINDS = Object.freeze(['publishable', 'secret', 'evidence']);
 const OPERATOR_KEY_LEASES = new WeakMap();
 
 function readMaskedLine(input, output, kind, signal) {
@@ -73,7 +74,9 @@ function readMaskedLine(input, output, kind, signal) {
 }
 
 function isOpaqueKey(bytes, kind) {
-  const prefix = Buffer.from(KEY_KINDS[kind]);
+  // Management OAuth and fine-grained bearer tokens are opaque to the
+  // launcher. The signed digest pins the exact operator-supplied bytes.
+  const prefix = Buffer.from(kind === 'evidence' ? '' : KEY_KINDS[kind]);
   if (bytes.length < prefix.length + 16 || !bytes.subarray(0, prefix.length).equals(prefix)) return false;
   return bytes.subarray(prefix.length).every(value => value === 45 || value === 95 ||
     (value >= 48 && value <= 57) || (value >= 65 && value <= 90) || (value >= 97 && value <= 122));
@@ -107,7 +110,7 @@ export async function withTempAuthOperatorKeys(expected, operation, input = proc
   const lease = Object.freeze(Object.create(null));
   const keys = new Map();
   try {
-    for (const kind of Object.keys(KEY_KINDS)) {
+    for (const kind of Object.hasOwn(expected, 'evidence') ? EVIDENCE_KEY_KINDS : Object.keys(KEY_KINDS)) {
       keys.set(kind, await readVerifiedKey(expected, input, output, kind, signal));
     }
     OPERATOR_KEY_LEASES.set(lease, keys);

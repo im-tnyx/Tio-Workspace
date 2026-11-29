@@ -3,13 +3,14 @@ import { admitInventoryEffects, snapshotInventoryEffectData, snapshotDirectInven
 import { validateSessionRevocationEvidence } from './session-revocation-evidence.mjs';
 import { assertTempAuthResponse, TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE,
   TEMP_AUTH_REFRESH_PURPOSE, parseCanonicalTempAuthRefreshCredential,
-  tempAuthProbesForPurpose, isTempAuthBypassRehearsal, tempAuthBypassRehearsalPlan,
+  tempAuthProbesForPurpose, isTempAuthBypassRehearsal, isTempAuthNativeRejection, tempAuthBypassRehearsalPlan,
   TEMP_AUTH_OTP_REHEARSAL, TEMP_AUTH_SIGNUP_REHEARSAL, TEMP_AUTH_RECOVERY_REHEARSAL,
   assertTempAuthBypassRejection, assertTempAuthBypassIdentityEvidence,
   assertTempAuthRecoveryHookEvidence } from './temp-auth-pilot-contract.mjs';
 import { assertTempAuthBypassFixtureRequest, assertTempAuthDispatchDeadline, createTempAuthDispatchSequence,
   dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest, readTempAuthHostedResponse } from './temp-auth-hosted-transport.mjs';
-import { consumeTempAuthLiveDispatch, inspectTempAuthLiveRun, issueTempAuthLiveDispatch } from './temp-auth-live-admission.mjs';
+import { consumeTempAuthLiveDispatch, inspectTempAuthLiveRun, issueTempAuthLiveDispatch,
+  observeTempAuthBypassIdentity } from './temp-auth-live-admission.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 // Hosted Probe Runner Specification & Harness for Task 06I-B1-H0-R2
 // Prepares the opt-in, fail-closed hosted test runner for future authorized testing.
@@ -2102,6 +2103,8 @@ const TEMP_AUTH_BYPASS_FAULTS = new Set(['none', 'legacy', 'preexisting', 'anti-
   'wrong-code', 'conflicting-code', 'duplicate-key', 'malformed', 'unreadable',
   'unexpected-user', 'unexpected-session', 'email-effect', 'missing-hook', 'foreign-hook',
   'wrong-seed', 'cleanup-failed', 'cancel-before-dispatch', 'cancel-after-dispatch', 'lost-response']);
+const TEMP_AUTH_EVIDENCE_FAULTS = new Set(['wrong-project', 'wrong-purpose', 'wrong-run', 'wrong-identity',
+  'forged-evidence', 'stale', 'replay-evidence', 'missing-evidence']);
 
 // These byte responses and independent observations are local fixture data.
 // There is no I/O callback or URL supplied by the caller.
@@ -2166,6 +2169,67 @@ function tempAuthBypassFixture(purpose, identity, fault) {
       return { ...result, requestId };
     }
   };
+}
+
+export async function runTempAuthNativeRejection(capability) {
+  const { journal, purpose, expiresAt, monotonicExpiresAt, fixtureFault } = inspectTempAuthLiveRun(capability);
+  if (!isTempAuthNativeRejection(purpose) ||
+      (fixtureFault !== null && !TEMP_AUTH_BYPASS_FAULTS.has(fixtureFault) && !TEMP_AUTH_EVIDENCE_FAULTS.has(fixtureFault))) {
+    throw new Error('TEMP_AUTH_BYPASS_PURPOSE_NOT_ALLOWED');
+  }
+  const durable = requireOfflineRecoveryJournal(journal);
+  const userId = journal.runId.slice(3);
+  const identity = Object.freeze({ userId, email: 'tio-test-h5-' + userId + '@proof.invalid',
+    password: crypto.randomBytes(24).toString('base64url') + 'aA1!' });
+  const [route] = tempAuthBypassRehearsalPlan(purpose, identity);
+  const budget = getRunRequestBudget({ projectRef: HARDCODED_TEMP_REF, runId: journal.runId });
+  const controller = new AbortController();
+  const { signal } = controller;
+  if (!await observeTempAuthBypassIdentity(capability, 'before', signal)) return false;
+  if (fixtureFault === 'cancel-before-dispatch') controller.abort();
+  assertRunRequestNotAborted(signal);
+  assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
+  // The expected early provider guard precedes user, session and email effects.
+  // Until both readbacks and that guard pass, all such effects need recovery.
+  const key = durable.volatile('auth', 'native-rejection:' + purpose + ':' + identity.email);
+  const ticket = await budget.beginRequest({ category: 'probe', kind: 'auth_effect', resourceKey: key,
+    signal, dispatchDeadline: expiresAt, monotonicDeadline: monotonicExpiresAt });
+  let outcome = 'failed';
+  let status = null;
+  try {
+    const ordinal = budget.requestOrdinal(ticket);
+    const authority = issueTempAuthLiveDispatch(capability, ordinal, identity, route.method, route.url,
+      route.body, null, signal);
+    if (fixtureFault === 'cancel-after-dispatch') controller.abort();
+    const response = fixtureFault === null
+      ? await dispatchTempAuthHostedRequest({ authority })
+      : await dispatchTempAuthNativeRejectionFixture(authority, identity, purpose, fixtureFault);
+    status = response.status;
+    outcome = 'success';
+  } catch {
+    // A lost or invalid response never resolves the mutation-capable attempt.
+  } finally {
+    budget.completeRequest(ticket, signal.aborted ? 'cancelled_after_dispatch' : outcome, null, status);
+  }
+  // A readback is useful for recovery even after an unproven Auth response.
+  // Identity absence alone never proves email suppression or a valid denial.
+  if (!await observeTempAuthBypassIdentity(capability, 'after', signal) || outcome !== 'success') return false;
+  const receipt = Object.freeze(Object.create(null));
+  LIVE_RESOLUTION_RECEIPTS.set(receipt, { handle: journal, keys: [key], attempts: [1] });
+  durable.resolveLive(receipt);
+  return durable.finish();
+}
+
+async function dispatchTempAuthNativeRejectionFixture(authority, identity, purpose, fault) {
+  const { method, url, body } = consumeTempAuthLiveDispatch(authority, 'inert');
+  const prepared = prepareTempAuthHostedRequest(identity, method, url, body, purpose);
+  // An email-capable, ambiguous response cannot clear the obligation even
+  // if the subsequent readback sees no account or session.
+  const reply = tempAuthBypassFixture(purpose, identity, fault === 'email-effect' ? 'anti-enumeration' : fault).response(1);
+  return readTempAuthHostedResponse(prepared, {
+    statusCode: reply.status,
+    async *[Symbol.asyncIterator]() { yield reply.bytes; }
+  });
 }
 
 export async function runTempAuthBypassRehearsal(capability) {
