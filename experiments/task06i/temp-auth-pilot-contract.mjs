@@ -37,7 +37,9 @@ export function assertTempAuthResponse(method, url, response) {
     throw new Error('TEMP_AUTH_REDIRECT_REJECTED');
   }
   if (method === 'GET' && status === 404 && url.startsWith(TEMP_AUTH_ORIGIN + '/auth/v1/admin/users/')) {
-    const codes = [body?.error_code, body?.code].filter(code => code !== undefined);
+    const code = body?.code;
+    // The legacy envelope puts the HTTP status in code and the proof in error_code.
+    const codes = [body?.error_code, code === status ? undefined : code].filter(value => value !== undefined);
     if (codes.length === 0 || codes.some(code => code !== 'user_not_found')) {
       throw new Error('TEMP_AUTH_USER_ABSENCE_UNPROVEN');
     }
