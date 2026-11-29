@@ -134,7 +134,8 @@ function seedDeletionReplayAllowed(state, key, operation) {
 function replay(events, mode) {
   const state = { attempts: [], absentThrough: 0, lastVerifiedAbsenceOrdinal: 0, ownership: null, terminal: false,
     inventoryKinds: new Set(), obligations: new Map(), reservations: new Map(), resolvedAttempts: new Set(),
-    storageResolvedAttempts: new Set(), seeds: new Map(), recovery: false, liveAdmission: null };
+    storageResolvedAttempts: new Set(), seeds: new Map(), recovery: false, liveAdmission: null,
+    bypassEvidence: new Map() };
   const invalid = () => { throw fail('INVALID_RECOVERY_TRANSITION'); };
   if (!Array.isArray(events) || events.length > MAX_EVENTS) invalid();
   for (const event of events) {
@@ -152,6 +153,28 @@ function replay(events, mode) {
         if (event.length !== 1 || state.recovery) invalid();
         state.recovery = true;
         break;
+      case 'bypass_evidence': {
+        const phase = ordinal;
+        const previous = state.bypassEvidence.get(phase);
+        const auth = state.attempts[0];
+        const observed = second === 'identity_absent' || second === 'identity_present';
+        if (event.length !== (observed ? 7 : 4) || state.recovery || !state.liveAdmission ||
+            !validTime(first) || !['pending', 'identity_absent', 'identity_present', 'unproven'].includes(second) ||
+            (observed && (![0, 1, 2].includes(third) || typeof event[5] !== 'boolean' ||
+              typeof event[6] !== 'boolean' || (event[5] && third === 0) ||
+              (second === 'identity_absent') !== (third === 0 && !event[5] && !event[6]))) ||
+            (phase === 'before' ? state.attempts.length !== 0 :
+              phase !== 'after' || state.bypassEvidence.get('before')?.outcome !== 'identity_absent' ||
+              state.attempts.length !== 1 || auth?.kind !== 'auth_effect' ||
+              auth.dispatchedAt === null || auth.outcome === 'pending' || first < auth.dispatchedAt) ||
+            (previous ? previous.outcome !== 'pending' || second === 'pending' || first < previous.startedAt :
+              second !== 'pending')) invalid();
+        state.bypassEvidence.set(phase, {
+          startedAt: previous?.startedAt ?? first, completedAt: second === 'pending' ? null : first, outcome: second,
+          ...(observed ? { matchedUsersAtMostTwo: third, foreignUser: event[5], hasSessions: event[6] } : {})
+        });
+        break;
+      }
       case 'reserve':
         if (![5, 6, 7].includes(event.length) ||
             (event.length >= 6 && (typeof event[5] !== 'string' || !/^[a-f0-9]{64}$/.test(event[5]))) ||
@@ -335,6 +358,9 @@ function replay(events, mode) {
       case 'resolution': {
         if (event.length !== 4 || state.recovery || ordinal !== state.attempts.length ||
             !Array.isArray(first) || !Array.isArray(second) || first.length + second.length === 0) invalid();
+        if (state.bypassEvidence.size && (ordinal !== 1 || first.length !== 1 || second.length !== 1 ||
+            first[0] !== attempt?.resourceKey || second[0] !== 1 || attempt?.httpStatus !== 422 ||
+            state.bypassEvidence.get('after')?.outcome !== 'identity_absent')) invalid();
         if (first.some(key => state.seeds.has(key))) invalid();
         if (first.some(key => state.obligations.get(key) === 'storage')) {
           const absence = state.attempts[ordinal - 1];
@@ -435,7 +461,9 @@ function replay(events, mode) {
         break;
       case 'terminal': {
         const pending = residuals(state);
-        if (event.length !== 1 || pending.storage.length || pending.other.length || pending.volatileInventory) invalid();
+        if (event.length !== 1 || pending.storage.length || pending.other.length || pending.volatileInventory ||
+            (state.bypassEvidence.size && (state.bypassEvidence.get('after')?.outcome !== 'identity_absent' ||
+              state.attempts.length !== 1 || state.attempts[0].outcome !== 'success'))) invalid();
         state.terminal = true;
         break;
       }
@@ -547,6 +575,8 @@ function openJournal(rawOptions, creating) {
           projectRef: RECOVERY_PROJECT, runId, mode, consumed: state.attempts.length,
           status: state.terminal ? 'CLEANUP_VERIFIED_SUCCESS' : 'RECOVERY_REQUIRED',
           ...(state.liveAdmission ? { liveAdmission: { ...state.liveAdmission } } : {}),
+          ...(state.bypassEvidence.size ? { bypassEvidence: [...state.bypassEvidence].map(([phase, entry]) =>
+            ({ phase, ...entry })) } : {}),
           lastVerifiedStorageAbsenceOrdinal: state.lastVerifiedAbsenceOrdinal || null,
           attempts: state.attempts.map(attempt => ({ ...attempt })),
           seeds: [...state.seeds.values()].map(seed => ({ userId: seed.userId, creationOrdinal: seed.ordinal,
@@ -573,6 +603,11 @@ function openJournal(rawOptions, creating) {
       handle, mode,
       enterRequest() { requireUsable(); leases++; },
       leaveRequest() { leases--; },
+      recordBypassEvidence(phase, time, outcome, observation = null) {
+        requireUsable();
+        append(['bypass_evidence', phase, time, outcome,
+          ...(observation ? [observation.users, observation.foreignUser, observation.sessions] : [])]);
+      },
       reserve(ordinal, category, kind, time, resourceKey = null, operationHash = null) {
         if (state.recovery && !reconciling) throw fail('RECOVERY_RECONCILIATION_REQUIRED');
         if (kind === 'auth_delete' && state.seeds.size) validateLiveAuthDeletion(handle, resourceKey, operationHash, ordinal, 'reserve');

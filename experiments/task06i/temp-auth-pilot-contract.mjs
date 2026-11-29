@@ -67,7 +67,11 @@ export function isTempAuthBypassRehearsal(purpose) {
   return typeof purpose === 'string' && Object.hasOwn(rejectionContracts, purpose);
 }
 
-// This plan belongs to the inert rehearsal, never to the native receipt store.
+export function isTempAuthNativeRejection(purpose) {
+  return purpose === TEMP_AUTH_OTP_REHEARSAL || purpose === TEMP_AUTH_SIGNUP_REHEARSAL;
+}
+
+// The recovery plan is still available only to the inert rehearsal.
 export function tempAuthBypassRehearsalPlan(purpose, identity) {
   if (!isTempAuthBypassRehearsal(purpose)) throw new Error('TEMP_AUTH_BYPASS_PURPOSE_NOT_ALLOWED');
   const { userId, email, password } = identity;
@@ -92,6 +96,49 @@ export function tempAuthBypassRehearsalPlan(purpose, identity) {
     request('DELETE', exact, 'secret'),
     request('GET', exact, 'secret')
   ]);
+}
+
+const identityQuery = `WITH matched AS MATERIALIZED (
+  SELECT id, pg_catalog.lower(pg_catalog.btrim(email)) = $5::text AS email_match
+  FROM auth.users
+  WHERE id = $6::uuid OR pg_catalog.lower(pg_catalog.btrim(email)) = $5::text
+  LIMIT 2
+)
+SELECT $1::text AS "projectRef", $2::text AS purpose, $3::text AS "runId",
+  $4::text AS phase, $5::text AS email, $6::text AS "userId", $7::text AS nonce,
+  pg_catalog.floor(extract(epoch FROM statement_timestamp()) * 1000)::bigint AS "observedAt",
+  NOT pg_catalog.pg_is_in_recovery() AND current_user = 'supabase_read_only_user'
+    AND NOT pg_catalog.row_security_active('auth.users'::regclass)
+    AND NOT pg_catalog.row_security_active('auth.sessions'::regclass) AS authoritative,
+  (SELECT count(*)::int FROM matched) AS users,
+  EXISTS (SELECT FROM matched WHERE email_match AND id <> $6::uuid) AS "foreignUser",
+  EXISTS (SELECT FROM auth.sessions s WHERE s.user_id = $6::uuid OR s.user_id IN (SELECT id FROM matched)) AS sessions`;
+
+export function prepareTempAuthBypassIdentityQuery(scope) {
+  const { projectRef, purpose, runId, phase, email, userId, nonce } = scope;
+  if (projectRef !== TEMP_AUTH_PROJECT || !isTempAuthNativeRejection(purpose) ||
+      typeof userId !== 'string' || !uuid.test(userId) || runId !== 'h4-' + userId ||
+      email !== 'tio-test-h5-' + userId + '@proof.invalid' ||
+      !['before', 'after'].includes(phase) || typeof nonce !== 'string' || !uuid.test(nonce)) {
+    throw new Error('TEMP_AUTH_BYPASS_EVIDENCE_SCOPE');
+  }
+  return JSON.stringify({ query: identityQuery, parameters: [projectRef, purpose, runId, phase, email, userId, nonce] });
+}
+
+export function classifyTempAuthBypassIdentity(bytes, scope, startedAt, receivedAt) {
+  const rows = parseTempAuthResponseJson(bytes);
+  const keys = ['projectRef', 'purpose', 'runId', 'phase', 'email', 'userId', 'nonce'];
+  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  if (!row || Object.getPrototypeOf(row) !== Object.prototype || Object.keys(row).length !== 12 ||
+      keys.some(key => row[key] !== scope[key]) || row.authoritative !== true ||
+      !Number.isSafeInteger(startedAt) || !Number.isSafeInteger(receivedAt) ||
+      !Number.isSafeInteger(row.observedAt) || row.observedAt < startedAt || row.observedAt > receivedAt ||
+      receivedAt - startedAt > 10_000 ||
+      ![0, 1, 2].includes(row.users) || typeof row.foreignUser !== 'boolean' ||
+      (row.foreignUser && row.users === 0) || typeof row.sessions !== 'boolean') {
+    throw new Error('TEMP_AUTH_BYPASS_IDENTITY_UNPROVEN');
+  }
+  return Object.freeze({ users: row.users, foreignUser: row.foreignUser, sessions: row.sessions });
 }
 
 export function assertTempAuthBypassRejection(purpose, status, bytes) {

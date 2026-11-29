@@ -1,17 +1,19 @@
 import { execFileSync } from 'node:child_process';
-import { createHash, createPublicKey, verify } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, constants } from 'node:fs';
 import { userInfo } from 'node:os';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOfflineRecoveryJournal, recoveryOptions, requireOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
-import { runTempAuthBypassRehearsal, runTempAuthLivePilot } from './hosted-probe-runner.mjs';
+import { runTempAuthBypassRehearsal, runTempAuthLivePilot, runTempAuthNativeRejection } from './hosted-probe-runner.mjs';
 import { readTempAuthRuntimeIdentity } from './temp-auth-launcher.mjs';
 import { TEMP_AUTH_PROJECT, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
-  isTempAuthBypassRehearsal, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+  classifyTempAuthBypassIdentity, isTempAuthBypassRehearsal, isTempAuthNativeRejection,
+  tempAuthBypassRehearsalPlan, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
 import { assertRunRequestNotAborted } from './run-request-budget.mjs';
-import { withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
+import { useTempAuthOperatorKey, withTempAuthOperatorKeys } from './temp-auth-operator-credentials.mjs';
+import { readAuthenticatedTempAuthBypassIdentity } from './temp-auth-hosted-transport.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const ownerTrustPath = '/etc/tio-workspace/temp-auth-live-trust.json';
@@ -32,6 +34,8 @@ const trustFields = ['ownerPublicKey', 'ownerKeySha256', 'operator', 'journalDir
 const statementFields = ['projectRef', 'purpose', 'operator', 'runId', 'baseHead', 'reviewedHead', 'mergedHead',
   'runtimeDigest', 'tree', 'journalDirectoryDigest', 'issuedAt', 'expiresAt', 'preflightAt', 'preflightDigest',
   'publishableDigest', 'secretDigest'];
+const evidenceStatementFields = [...statementFields, 'evidenceDigest'];
+const identityFreshnessMs = 10_000;
 const config = Object.freeze({
   disable_signup: true, external_email_magic_link_disabled: true, jwt_exp: 300,
   hook_custom_access_token_enabled: true, hook_send_email_enabled: true,
@@ -61,6 +65,7 @@ export function createTempAuthDispatchReceiptStore() {
 }
 
 const dispatchReceipts = createTempAuthDispatchReceiptStore();
+const evidenceReceipts = createTempAuthDispatchReceiptStore();
 
 function exact(raw, fields) {
   const record = recoveryOptions(raw, fields);
@@ -76,11 +81,15 @@ function utc(value) {
 }
 
 export function tempAuthLivePayload(rawStatement) {
-  const statement = exact(rawStatement, statementFields);
-  if (statementFields.some(key => typeof statement[key] !== 'string' || statement[key].length > 128)) throw fail('SCHEMA_MISMATCH');
-  return Buffer.from(JSON.stringify(statementFields.map(key => statement[key])));
+  const fields = payloadFields(rawStatement);
+  const statement = exact(rawStatement, fields);
+  if (fields.some(key => typeof statement[key] !== 'string' || statement[key].length > 128)) throw fail('SCHEMA_MISMATCH');
+  return Buffer.from(JSON.stringify(fields.map(key => statement[key])));
 }
 
+function payloadFields(raw) {
+  return raw && Object.hasOwn(raw, 'evidenceDigest') ? evidenceStatementFields : statementFields;
+}
 export function tempAuthPreflightDigest(raw) {
   const keys = ['projectRef', 'observedAt', 'catalogEvidenceDigest', 'authConfig'];
   const preflight = exact(raw, keys);
@@ -100,19 +109,23 @@ function verifyAuthorization(raw, rawTrust, observed, now, allowInertBypass) {
   const trust = exact(rawTrust, trustFields);
   const { statement: rawStatement, signature, preflight } = exact(raw, ['statement', 'signature', 'preflight']);
   const payload = tempAuthLivePayload(rawStatement);
-  const s = exact(rawStatement, statementFields);
+  const s = exact(rawStatement, payloadFields(rawStatement));
+  const independentEvidence = Object.hasOwn(s, 'evidenceDigest');
+  const requiredDigests = [s.publishableDigest, s.secretDigest];
+  if (independentEvidence) requiredDigests.push(s.evidenceDigest);
   const issued = utc(s.issuedAt);
   const expiresAt = utc(s.expiresAt);
   const observedAt = utc(s.preflightAt);
   if (s.projectRef !== TEMP_AUTH_PROJECT ||
-      !([TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE].includes(s.purpose) ||
+      !(independentEvidence ? isTempAuthNativeRejection(s.purpose) :
+        [TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE].includes(s.purpose) ||
         (allowInertBypass && isTempAuthBypassRehearsal(s.purpose))) ||
       !runIdPattern.test(s.runId) || !/^[A-Za-z0-9_.-]{1,80}$/.test(s.operator) ||
       s.operator !== trust.operator || s.operator !== observed.operator ||
       ![s.reviewedHead, s.mergedHead, s.baseHead, s.tree].every(value => sha40.test(value)) ||
-      ![s.runtimeDigest, s.publishableDigest, s.secretDigest].every(value => sha64.test(value)) ||
+      ![s.runtimeDigest, ...requiredDigests].every(value => sha64.test(value)) ||
       [s.reviewedHead, s.mergedHead, s.runtimeDigest].some(value => historical.has(value)) ||
-      s.reviewedHead === s.mergedHead || s.publishableDigest === s.secretDigest ||
+      s.reviewedHead === s.mergedHead || new Set(requiredDigests).size !== requiredDigests.length ||
       ['baseHead', 'reviewedHead', 'mergedHead', 'runtimeDigest', 'tree'].some(field => s[field] !== trust[field]) ||
       s.mergedHead !== observed.head || s.tree !== observed.reviewedTree || s.tree !== observed.mergedTree ||
       s.baseHead !== observed.mergeParent || s.runtimeDigest !== observed.digest ||
@@ -128,8 +141,9 @@ function verifyAuthorization(raw, rawTrust, observed, now, allowInertBypass) {
       signed.toString('base64url') !== signature || !verify(null, payload, key, signed)) throw fail('OWNER_SIGNATURE');
   return Object.freeze({ runId: s.runId, purpose: s.purpose, operator: s.operator,
     expiresAt: Math.min(expiresAt, observedAt + 5 * 60_000),
-    authorizationDigest: hash(payload),
-    bindings: Object.freeze({ publishable: s.publishableDigest, secret: s.secretDigest }) });
+    authorizationDigest: hash(payload), independentEvidence,
+    bindings: Object.freeze({ publishable: s.publishableDigest, secret: s.secretDigest,
+      ...(independentEvidence ? { evidence: s.evidenceDigest } : {}) }) });
 }
 
 function currentExecution(trust) {
@@ -202,6 +216,22 @@ function checkDispatch(run, ordinal, seed, method, url) {
   const state = journal.state;
   const attempt = state.attempts[ordinal - 1];
   const admission = state.liveAdmission;
+  if (run.independentEvidence) {
+    const { userId, email } = rejectionIdentity(run);
+    const [route] = tempAuthBypassRehearsalPlan(run.purpose, seed);
+    if (ordinal !== 1 || seed.userId !== userId || seed.email !== email ||
+        method !== route.method || url !== route.url || admission?.operator !== run.operator ||
+        admission.authorizationDigest !== run.authorizationDigest ||
+        admission.wire !== (run.fixtureFault === null ? 'hosted' : 'inert') ||
+        state.recovery || state.terminal || state.attempts.length !== 1 ||
+        attempt?.kind !== 'auth_effect' || attempt.category !== 'probe' ||
+        attempt.resourceKey !== hash('auth:native-rejection:' + run.purpose + ':' + email) ||
+        state.obligations.get(attempt.resourceKey) !== 'auth' ||
+        attempt.dispatchedAt === null || attempt.outcome !== 'pending' ||
+        state.bypassEvidence.get('before')?.outcome !== 'identity_absent' ||
+        !Number.isFinite(run.beforeExpiresAt) || performance.now() >= run.beforeExpiresAt) throw fail('DISPATCH_SCOPE');
+    return;
+  }
   const plan = tempAuthRequestPlan(seed.userId, run.purpose);
   const route = plan[ordinal - 1];
   const key = hash('auth:user:' + seed.userId);
@@ -216,6 +246,71 @@ function checkDispatch(run, ordinal, seed, method, url) {
       attempt?.kind !== kind || attempt.dispatchedAt === null || attempt.outcome !== 'pending' ||
       ((ordinal === 2 || ordinal === plan.length - 1) && (attempt.resourceKey !== key ||
         attempt.operationHash !== seed.operationHash))) throw fail('DISPATCH_SCOPE');
+}
+
+function rejectionIdentity(run) {
+  const userId = run.runId.slice(3);
+  return { projectRef: TEMP_AUTH_PROJECT, purpose: run.purpose, runId: run.runId, userId,
+    email: 'tio-test-h5-' + userId + '@proof.invalid' };
+}
+
+export async function observeTempAuthBypassIdentity(capability, phase, signal) {
+  const run = liveRuns.get(capability);
+  if (!run?.independentEvidence) throw fail('BLOCKED');
+  const check = () => {
+    if (liveRuns.get(capability) !== run) throw fail('BLOCKED');
+    assertRunRequestNotAborted(signal);
+    assertFresh(run);
+    assertRunRequestNotAborted(signal);
+  };
+  check();
+  const durable = requireOfflineRecoveryJournal(run.journal);
+  const scope = Object.freeze({ ...rejectionIdentity(run), phase, nonce: randomUUID() });
+  const startedAt = Date.now();
+  const startedMonotonic = performance.now();
+  durable.recordBypassEvidence(phase, startedAt, 'pending');
+  let outcome = 'unproven';
+  let observation = null;
+  try {
+    const result = run.fixtureFault === null
+      ? await readAuthenticatedTempAuthBypassIdentity(evidenceReceipts.issue({ run, scope, startedAt, signal, check }))
+      : observeFixtureIdentity(scope, startedAt, run.fixtureFault);
+    check();
+    if (performance.now() - startedMonotonic >= identityFreshnessMs) throw fail('EVIDENCE_DEADLINE');
+    observation = result;
+    outcome = result.users === 0 && !result.foreignUser && !result.sessions ? 'identity_absent' : 'identity_present';
+    if (phase === 'before' && outcome === 'identity_absent') run.beforeExpiresAt = startedMonotonic + identityFreshnessMs;
+    return outcome === 'identity_absent';
+  } finally {
+    durable.recordBypassEvidence(phase, Date.now(), outcome, observation);
+  }
+}
+
+export function consumeTempAuthBypassEvidenceDispatch(receipt) {
+  const { run, scope, startedAt, signal, check } = evidenceReceipts.consume(receipt);
+  check();
+  return { scope, startedAt, signal, expiresAt: run.expiresAt, monotonicExpiresAt: run.monotonicExpiresAt,
+    check, withKey: operation => useTempAuthOperatorKey(run.keyLease, 'evidence', operation) };
+}
+
+function observeFixtureIdentity(scope, startedAt, fault) {
+  const row = { ...scope, authoritative: true, observedAt: startedAt, users: 0, foreignUser: false, sessions: false };
+  if (scope.phase === 'before') {
+    if (fault === 'wrong-project') row.projectRef = 'offline-other';
+    if (fault === 'wrong-purpose') row.purpose = 'offline-other';
+    if (fault === 'wrong-run') row.runId = 'offline-other';
+    if (fault === 'wrong-identity') row.email = 'other@proof.invalid';
+    if (fault === 'forged-evidence') row.authoritative = false;
+    if (fault === 'stale') row.observedAt -= 1;
+    if (fault === 'preexisting') row.users = 1;
+  } else {
+    if (fault === 'replay-evidence') row.phase = 'before';
+    if (fault === 'unexpected-user') Object.assign(row, { users: 1, foreignUser: true });
+    if (fault === 'unexpected-session') row.sessions = true;
+  }
+  const bytes = Buffer.from(JSON.stringify(fault === 'missing-evidence' ? [] : [row]));
+  try { return classifyTempAuthBypassIdentity(bytes, scope, startedAt, Date.now()); }
+  finally { bytes.fill(0); }
 }
 
 export function issueTempAuthLiveDispatch(capability, ordinal, seed, method, url, body, sessionBearer, signal) {
@@ -264,6 +359,7 @@ async function executeAdmittedRun(raw, trust, options) {
     const passed = inputBudget > 0 && await withTempAuthOperatorKeys(verified.bindings, async keyLease => {
       assertFresh(state);
       liveRuns.set(capability, Object.assign(state, { journal, keyLease }));
+      if (state.independentEvidence) return runTempAuthNativeRejection(capability);
       return isTempAuthBypassRehearsal(state.purpose)
         ? runTempAuthBypassRehearsal(capability)
         : runTempAuthLivePilot(capability);
@@ -273,13 +369,15 @@ async function executeAdmittedRun(raw, trust, options) {
     const clean = passed && report?.status === 'CLEANUP_VERIFIED_SUCCESS';
     return { runId: verified.runId, recoveryOperator: verified.operator,
       status: clean ? (state.fixtureFault === null
-        ? (state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'TEMP_AUTH_REFRESH_PILOT_PASS' : 'TEMP_AUTH_PILOT_PASS')
+        ? (state.independentEvidence ? 'TEMP_AUTH_NATIVE_REJECTION_PASS' :
+          state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'TEMP_AUTH_REFRESH_PILOT_PASS' : 'TEMP_AUTH_PILOT_PASS')
         : (isTempAuthBypassRehearsal(state.purpose) ? 'OFFLINE_BYPASS_PASS' :
           state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'OFFLINE_HOOK02_PASS' : 'OFFLINE_GATE3A_PASS')) : 'RECOVERY_REQUIRED',
-      dispatchesAdmitted: isTempAuthBypassRehearsal(state.purpose)
+      dispatchesAdmitted: isTempAuthBypassRehearsal(state.purpose) && !state.independentEvidence
         ? (report?.attempts ?? []).filter(attempt => attempt.dispatchedAt !== null).length
         : state.dispatched,
-      consumed: report?.consumed ?? null };
+      consumed: report?.consumed ?? null,
+      ...(state.independentEvidence ? { evidenceRequestsAdmitted: report?.bypassEvidence?.length ?? 0 } : {}) };
   } finally {
     liveRuns.delete(capability);
     journal.close();

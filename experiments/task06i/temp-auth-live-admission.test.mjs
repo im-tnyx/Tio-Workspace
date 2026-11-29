@@ -9,7 +9,7 @@ import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { assertTempAuthBypassFixtureRequest, dispatchTempAuthHostedRequest,
-  prepareTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
+  prepareTempAuthHostedRequest, readAuthenticatedTempAuthBypassIdentity } from './temp-auth-hosted-transport.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 import { reopenOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
 import {
@@ -18,12 +18,14 @@ import {
 } from './temp-auth-live-admission.mjs';
 import { TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE,
   TEMP_AUTH_OTP_REHEARSAL, TEMP_AUTH_SIGNUP_REHEARSAL, TEMP_AUTH_RECOVERY_REHEARSAL,
-  assertTempAuthBypassRejection, tempAuthBypassRehearsalPlan,
+  assertTempAuthBypassRejection, prepareTempAuthBypassIdentityQuery, TEMP_AUTH_ORIGIN, tempAuthBypassRehearsalPlan,
   parseCanonicalTempAuthRefreshCredential } from './temp-auth-pilot-contract.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const keys = generateKeyPairSync('ed25519');
 const synthetic = ['publishable', 'secret'].map(kind => ['sb', kind, 'localFixtureOnly12345678'].join('_'));
+const evidenceCredential = 'localFixtureOnlyEvidence12345678';
+const evidenceDigest = hash(evidenceCredential);
 
 function setup(t, purpose = 'TEMP_AUTH_HOOK_01_SESSION_01') {
   const parent = realpathSync.native(tmpdir());
@@ -82,9 +84,10 @@ function tty(values = synthetic) {
   return { input, output, transcript };
 }
 
-if (['--gate3a-crash-fixture', '--hook02-crash-fixture', '--bypass-crash-fixture'].includes(process.argv[2])) {
+if (['--gate3a-crash-fixture', '--hook02-crash-fixture', '--bypass-crash-fixture',
+  '--bypass-evidence-crash-fixture'].includes(process.argv[2])) {
   const crashOrdinal = { '--gate3a-crash-fixture': 2, '--hook02-crash-fixture': 5,
-    '--bypass-crash-fixture': 1 }[process.argv[2]];
+    '--bypass-crash-fixture': 1, '--bypass-evidence-crash-fixture': 1 }[process.argv[2]];
   const { auth, trust, execution } = JSON.parse(readFileSync(0, 'utf8'));
   const prepare = DatabaseSync.prototype.prepare;
   DatabaseSync.prototype.prepare = function (...args) {
@@ -97,7 +100,7 @@ if (['--gate3a-crash-fixture', '--hook02-crash-fixture', '--bypass-crash-fixture
       return result;
     } };
   };
-  const io = tty();
+  const io = tty([...synthetic, evidenceCredential]);
   await rehearseTempAuthLiveAdmission(auth, trust, execution, 'none', io.input, io.output);
   process.exit(71);
 }
@@ -410,7 +413,7 @@ test('Gate 3A expiry at cleanup preserves the journaled deletion obligation with
   }
 });
 
-test('native rejection purposes are independently signed and structurally excluded from native HTTPS', async t => {
+test('inert rejection envelopes cannot authorize native HTTPS and recovery has no native route', async t => {
   const identity = { userId: randomUUID(), password: 'f'.repeat(32) + 'aA1!' };
   identity.email = 'tio-test-h5-' + identity.userId + '@proof.invalid';
   for (const [purpose, path, nominal, probe] of [
@@ -430,8 +433,9 @@ test('native rejection purposes are independently signed and structurally exclud
     assert.equal(plan.length, nominal);
     assert.equal(new URL(request.url).pathname, path);
     assert.equal(request.keyKind, 'publishable');
-    assert.throws(() => prepareTempAuthHostedRequest(identity, request.method, request.url, request.body, purpose),
-      /PURPOSE_NOT_ALLOWED/);
+    const prepareNative = () => prepareTempAuthHostedRequest(identity, request.method, request.url, request.body, purpose);
+    if (purpose === TEMP_AUTH_RECOVERY_REHEARSAL) assert.throws(prepareNative, /PURPOSE_NOT_ALLOWED/);
+    else assert.equal(prepareNative().keyKind, 'publishable');
     assert.throws(() => tempAuthBypassRehearsalPlan(purpose, { ...identity, email: 'unknown@proof.invalid' }),
       /IDENTITY_NOT_ALLOWED/);
     for (const bad of [{ url: request.url + '?extra=1' }, { method: 'GET' }, { keyKind: 'secret' },
@@ -519,6 +523,129 @@ test('native rejection rejects expired authorization and preserves the operation
     const report = journal.report();
     assert.equal(report.status, 'RECOVERY_REQUIRED');
     assert.equal(report.consumed, 1);
+    assert.deepEqual(report.residual.credentialDependent, [1]);
+    assert.equal(report.residual.volatileInventory, true);
+  } finally { journal.close(); }
+});
+
+test('only the two fixed native rejection purposes accept the extended signed input', t => {
+  for (const purpose of [TEMP_AUTH_OTP_REHEARSAL, TEMP_AUTH_SIGNUP_REHEARSAL, TEMP_AUTH_RECOVERY_REHEARSAL,
+    TEMP_AUTH_REFRESH_PURPOSE]) {
+    const s = setup(t, purpose);
+    const verify = auth => verifyTempAuthLiveAuthorization(auth, s.trust, s.execution, s.now);
+    if (purpose === TEMP_AUTH_RECOVERY_REHEARSAL || purpose === TEMP_AUTH_REFRESH_PURPOSE) {
+      assert.throws(() => verify(s.authorization({ evidenceDigest })), /AUTHORIZATION_SCOPE/);
+    } else {
+      assert.throws(() => verify(s.authorization()), /AUTHORIZATION_SCOPE/);
+      const auth = s.authorization({ evidenceDigest });
+      assert.equal(verify(auth).independentEvidence, true);
+      auth.statement.evidenceDigest = '1'.repeat(64);
+      assert.throws(() => verify(auth), /OWNER_SIGNATURE/);
+      assert.throws(() => verify(s.authorization({ evidenceDigest: s.base.secretDigest })), /AUTHORIZATION_SCOPE/);
+    }
+  }
+});
+
+test('native rejection pins exact Auth route, body, key class and authenticated evidence dispatch', () => {
+  const userId = randomUUID();
+  const seed = { userId, email: 'tio-test-h5-' + userId + '@proof.invalid', password: 'A'.repeat(32) + 'aA1!' };
+  const [route] = tempAuthBypassRehearsalPlan(TEMP_AUTH_OTP_REHEARSAL, seed);
+  const prepare = (method, url, body, purpose = TEMP_AUTH_OTP_REHEARSAL) =>
+    prepareTempAuthHostedRequest(seed, method, url, body, purpose);
+  const prepared = prepare(route.method, route.url, route.body);
+  assert.equal(prepared.keyKind, 'publishable');
+  assert.equal(prepared.usesSession, false);
+  assert.equal(prepared.options.path, '/auth/v1/otp');
+  assert.throws(() => prepare('GET', route.url, route.body), /REQUEST_MISMATCH/);
+  assert.throws(() => prepare('POST', route.url + '?extra=1', route.body), /REQUEST_MISMATCH/);
+  assert.throws(() => prepare('POST', TEMP_AUTH_ORIGIN + '/auth/v1/recover', route.body), /REQUEST_MISMATCH/);
+  assert.throws(() => prepare('POST', route.url, JSON.stringify({ email: seed.email, create_user: false })),
+    /REQUEST_MISMATCH/);
+  assert.throws(() => prepare('POST', route.url, route.body, TEMP_AUTH_RECOVERY_REHEARSAL), /PURPOSE_NOT_ALLOWED/);
+  assert.throws(() => readAuthenticatedTempAuthBypassIdentity(Object.freeze({})), /BLOCKED/);
+  const scope = { projectRef: TEMP_AUTH_PROJECT, purpose: TEMP_AUTH_OTP_REHEARSAL, runId: 'h4-' + userId,
+    userId, email: seed.email, phase: 'before', nonce: randomUUID() };
+  const body = JSON.parse(prepareTempAuthBypassIdentityQuery(scope));
+  assert.equal(body.query.includes(seed.email), false);
+  assert.deepEqual(body.parameters, [scope.projectRef, scope.purpose, scope.runId, scope.phase, scope.email,
+    scope.userId, scope.nonce]);
+  for (const bad of [{ phase: 'owned' }, { userId: randomUUID() }, { projectRef: 'foreign' },
+    { purpose: TEMP_AUTH_RECOVERY_REHEARSAL }, { email: 'different@proof.invalid' }]) {
+    assert.throws(() => prepareTempAuthBypassIdentityQuery({ ...scope, ...bad }), /EVIDENCE_SCOPE/);
+  }
+});
+
+test('exact native rejection and two independent identity observations settle a single attempt', async t => {
+  for (const [purpose, fault] of [[TEMP_AUTH_OTP_REHEARSAL, 'none'], [TEMP_AUTH_SIGNUP_REHEARSAL, 'legacy']]) {
+    const s = setup(t, purpose);
+    const io = tty([...synthetic, evidenceCredential]);
+    const auth = s.authorization({ evidenceDigest });
+    const result = await rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, fault, io.input, io.output);
+    assert.equal(result.status, 'OFFLINE_BYPASS_PASS');
+    assert.equal(result.consumed, 1);
+    assert.equal(result.dispatchesAdmitted, 1);
+    assert.equal(result.evidenceRequestsAdmitted, 2);
+    const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+    try {
+      const report = journal.report();
+      assert.equal(report.liveAdmission.wire, 'inert');
+      assert.equal(report.attempts[0].httpStatus, 422);
+      assert.deepEqual(report.bypassEvidence.map(entry => [entry.phase, entry.outcome]),
+        [['before', 'identity_absent'], ['after', 'identity_absent']]);
+      assert.ok(report.bypassEvidence[0].completedAt <= report.attempts[0].dispatchedAt);
+      assert.ok(report.attempts[0].dispatchedAt <= report.bypassEvidence[1].startedAt);
+      assert.equal(report.residual.volatileInventory, false);
+    } finally { journal.close(); }
+  }
+});
+
+test('a bad producer binding or unexpected native effect never clears hosted-readiness recovery', async t => {
+  const pre = ['wrong-project', 'wrong-purpose', 'wrong-run', 'wrong-identity', 'forged-evidence',
+    'stale', 'missing-evidence', 'preexisting', 'cancel-before-dispatch'];
+  const post = ['replay-evidence', 'unexpected-user', 'unexpected-session', 'token-issued', 'email-effect',
+    'cancel-after-dispatch', 'duplicate-key', 'malformed', 'unreadable', 'conflicting-code', 'lost-response'];
+  await Promise.all([...pre, ...post].map(async fault => {
+    const s = setup(t, TEMP_AUTH_SIGNUP_REHEARSAL);
+    const io = tty([...synthetic, evidenceCredential]);
+    const result = await rehearseTempAuthLiveAdmission(s.authorization({ evidenceDigest }), s.trust, s.execution,
+      fault, io.input, io.output);
+    assert.equal(result.status, 'RECOVERY_REQUIRED', fault);
+    assert.equal(result.consumed, pre.includes(fault) ? 0 : 1, fault);
+    assert.equal(result.evidenceRequestsAdmitted, pre.includes(fault) || fault === 'cancel-after-dispatch' ? 1 : 2, fault);
+    const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+    try {
+      const report = journal.report();
+      assert.equal(report.residual.volatileInventory, post.includes(fault), fault);
+      if (post.includes(fault)) assert.deepEqual(report.residual.credentialDependent, [1], fault);
+      if (fault === 'unexpected-user') assert.equal(report.bypassEvidence[1].foreignUser, true);
+      if (fault === 'unexpected-session') assert.equal(report.bypassEvidence[1].hasSessions, true);
+    } finally { journal.close(); }
+  }));
+});
+
+test('expired, mismatched and interrupted evidence admissions preserve consumed run identity', async t => {
+  const bad = setup(t, TEMP_AUTH_OTP_REHEARSAL);
+  const badIo = tty([...synthetic, 'mismatchedFixtureEvidence']);
+  const unavailable = await rehearseTempAuthLiveAdmission(bad.authorization({ evidenceDigest }), bad.trust,
+    bad.execution, 'none', badIo.input, badIo.output);
+  assert.equal(unavailable.status, 'RECOVERY_REQUIRED');
+  assert.equal(unavailable.consumed, 0);
+  assert.equal(unavailable.evidenceRequestsAdmitted, 0);
+  const s = setup(t, TEMP_AUTH_OTP_REHEARSAL);
+  const auth = s.authorization({ evidenceDigest });
+  const io = tty([...synthetic, evidenceCredential]);
+  await assert.rejects(rehearseTempAuthLiveAdmission(s.authorization({ evidenceDigest, expiresAt: s.iso(s.now - 1) }),
+    s.trust, s.execution, 'none', io.input, io.output), /AUTHORIZATION_SCOPE/);
+  const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--bypass-evidence-crash-fixture'], {
+    input: JSON.stringify({ auth, trust: s.trust, execution: s.execution }), timeout: 8_000
+  });
+  assert.equal(child.signal, 'SIGKILL');
+  await assert.rejects(rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'none', io.input, io.output), { code: 'EEXIST' });
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+  try {
+    const report = journal.report();
+    assert.equal(report.status, 'RECOVERY_REQUIRED');
+    assert.deepEqual(report.bypassEvidence.map(entry => entry.phase), ['before']);
     assert.deepEqual(report.residual.credentialDependent, [1]);
     assert.equal(report.residual.volatileInventory, true);
   } finally { journal.close(); }
