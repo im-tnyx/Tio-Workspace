@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
 
 export const TEMP_AUTH_PROJECT = 'wvdabiwbaavfggcmpizd';
 export const TEMP_AUTH_ORIGIN = `https://${TEMP_AUTH_PROJECT}.supabase.co`;
@@ -49,6 +50,87 @@ export function tempAuthProbesForPurpose(purpose) {
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export const TEMP_AUTH_OTP_REHEARSAL = 'TEMP_AUTH_BYPASS_01_OTP';
+export const TEMP_AUTH_SIGNUP_REHEARSAL = 'TEMP_AUTH_BYPASS_02_SIGNUP';
+export const TEMP_AUTH_RECOVERY_REHEARSAL = 'TEMP_AUTH_BYPASS_05_RECOVERY';
+export const TEMP_AUTH_RECOVERY_HOOK_URI = 'pg-functions://postgres/private_auth/send_email_hook';
+export const TEMP_AUTH_RECOVERY_HOOK_MESSAGE = 'send_email_hook: native recovery email dispatch suppressed by security policy';
+
+const rejectionContracts = Object.freeze({
+  [TEMP_AUTH_OTP_REHEARSAL]: Object.freeze([422, 'email_provider_disabled', 'Login with magic link is disabled']),
+  [TEMP_AUTH_SIGNUP_REHEARSAL]: Object.freeze([422, 'signup_disabled', 'Signups not allowed for this instance']),
+  [TEMP_AUTH_RECOVERY_REHEARSAL]: Object.freeze([500, 'unexpected_failure', 'Error running hook URI: ' + TEMP_AUTH_RECOVERY_HOOK_URI])
+});
+
+export function isTempAuthBypassRehearsal(purpose) {
+  return typeof purpose === 'string' && Object.hasOwn(rejectionContracts, purpose);
+}
+
+// This plan belongs to the inert rehearsal, never to the native receipt store.
+export function tempAuthBypassRehearsalPlan(purpose, identity) {
+  if (!isTempAuthBypassRehearsal(purpose)) throw new Error('TEMP_AUTH_BYPASS_PURPOSE_NOT_ALLOWED');
+  const { userId, email, password } = identity;
+  if (typeof userId !== 'string' || !uuid.test(userId) ||
+      email !== 'tio-test-h5-' + userId + '@proof.invalid' ||
+      typeof password !== 'string' || !/^[A-Za-z0-9_-]{32}aA1!$/.test(password)) {
+    throw new Error('TEMP_AUTH_BYPASS_IDENTITY_NOT_ALLOWED');
+  }
+  const request = (method, path, keyKind, body = null) => Object.freeze({
+    method, url: TEMP_AUTH_ORIGIN + path, keyKind, body: body === null ? null : JSON.stringify(body)
+  });
+  const post = (path, body) => request('POST', '/auth/v1/' + path, 'publishable', body);
+  if (purpose === TEMP_AUTH_OTP_REHEARSAL) return Object.freeze([post('otp', { email, create_user: true })]);
+  if (purpose === TEMP_AUTH_SIGNUP_REHEARSAL) return Object.freeze([post('signup', { email, password })]);
+  const users = '/auth/v1/admin/users';
+  const exact = users + '/' + userId;
+  return Object.freeze([
+    request('GET', exact, 'secret'),
+    request('POST', users, 'secret', { id: userId, email, password, email_confirm: true }),
+    request('GET', exact, 'secret'),
+    post('recover', { email }),
+    request('DELETE', exact, 'secret'),
+    request('GET', exact, 'secret')
+  ]);
+}
+
+export function assertTempAuthBypassRejection(purpose, status, bytes) {
+  if (!isTempAuthBypassRehearsal(purpose)) throw new Error('TEMP_AUTH_BYPASS_PURPOSE_NOT_ALLOWED');
+  const [expectedStatus, expectedCode, expectedMessage] = rejectionContracts[purpose];
+  if (status !== expectedStatus || !(bytes instanceof Uint8Array) || bytes.byteLength > 8192) {
+    throw new Error('TEMP_AUTH_BYPASS_REJECTION_UNPROVEN');
+  }
+  const body = parseTempAuthResponseJson(bytes);
+  if (!body || Object.getPrototypeOf(body) !== Object.prototype ||
+      Object.keys(body).some(key => !['code', 'error_code', 'msg', 'message'].includes(key))) {
+    throw new Error('TEMP_AUTH_BYPASS_REJECTION_UNPROVEN');
+  }
+  const codeFields = ['code', 'error_code'].filter(key => Object.hasOwn(body, key));
+  const codes = codeFields.filter(key => key !== 'code' || body.code !== status);
+  const messages = ['msg', 'message'].filter(key => Object.hasOwn(body, key));
+  if (!codes.length || codes.some(key => body[key] !== expectedCode) ||
+      !messages.length || messages.some(key => body[key] !== expectedMessage)) {
+    throw new Error('TEMP_AUTH_BYPASS_REJECTION_UNPROVEN');
+  }
+}
+
+export function assertTempAuthBypassIdentityEvidence(observation, expected) {
+  if (!observation || observation.projectRef !== TEMP_AUTH_PROJECT ||
+      observation.runId !== expected.runId || observation.userId !== expected.userId ||
+      observation.email !== expected.email || observation.phase !== expected.phase ||
+      observation.users !== expected.users || observation.sessions !== 0 ||
+      observation.emailEffects !== 0) throw new Error('TEMP_AUTH_BYPASS_IDENTITY_UNPROVEN');
+}
+
+export function assertTempAuthRecoveryHookEvidence(observation, expected) {
+  if (!observation || observation.projectRef !== TEMP_AUTH_PROJECT ||
+      observation.runId !== expected.runId || observation.userId !== expected.userId ||
+      observation.email !== expected.email || typeof expected.requestId !== 'string' ||
+      !uuid.test(expected.requestId) || observation.requestId !== expected.requestId ||
+      observation.hookUri !== TEMP_AUTH_RECOVERY_HOOK_URI || observation.action !== 'recovery' ||
+      observation.sqlState !== '42501' || observation.message !== TEMP_AUTH_RECOVERY_HOOK_MESSAGE ||
+      observation.success !== false) throw new Error('TEMP_AUTH_BYPASS_HOOK_UNPROVEN');
+}
 
 export function tempAuthRequestPlan(seedUserId, purpose = TEMP_AUTH_ORIGINAL_PURPOSE) {
   if (typeof seedUserId !== 'string' || !uuid.test(seedUserId)) {

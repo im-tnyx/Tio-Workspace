@@ -8,7 +8,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { dispatchTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
+import { assertTempAuthBypassFixtureRequest, dispatchTempAuthHostedRequest,
+  prepareTempAuthHostedRequest } from './temp-auth-hosted-transport.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 import { reopenOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
 import {
@@ -16,6 +17,8 @@ import {
   tempAuthPreflightDigest, verifyTempAuthLiveAuthorization
 } from './temp-auth-live-admission.mjs';
 import { TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE,
+  TEMP_AUTH_OTP_REHEARSAL, TEMP_AUTH_SIGNUP_REHEARSAL, TEMP_AUTH_RECOVERY_REHEARSAL,
+  assertTempAuthBypassRejection, tempAuthBypassRehearsalPlan,
   parseCanonicalTempAuthRefreshCredential } from './temp-auth-pilot-contract.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -79,8 +82,9 @@ function tty(values = synthetic) {
   return { input, output, transcript };
 }
 
-if (['--gate3a-crash-fixture', '--hook02-crash-fixture'].includes(process.argv[2])) {
-  const crashOrdinal = process.argv[2] === '--hook02-crash-fixture' ? 5 : 2;
+if (['--gate3a-crash-fixture', '--hook02-crash-fixture', '--bypass-crash-fixture'].includes(process.argv[2])) {
+  const crashOrdinal = { '--gate3a-crash-fixture': 2, '--hook02-crash-fixture': 5,
+    '--bypass-crash-fixture': 1 }[process.argv[2]];
   const { auth, trust, execution } = JSON.parse(readFileSync(0, 'utf8'));
   const prepare = DatabaseSync.prototype.prepare;
   DatabaseSync.prototype.prepare = function (...args) {
@@ -404,4 +408,118 @@ test('Gate 3A expiry at cleanup preserves the journaled deletion obligation with
   } finally {
     journal.close();
   }
+});
+
+test('native rejection purposes are independently signed and structurally excluded from native HTTPS', async t => {
+  const identity = { userId: randomUUID(), password: 'f'.repeat(32) + 'aA1!' };
+  identity.email = 'tio-test-h5-' + identity.userId + '@proof.invalid';
+  for (const [purpose, path, nominal, probe] of [
+    [TEMP_AUTH_OTP_REHEARSAL, '/auth/v1/otp', 1, 1],
+    [TEMP_AUTH_SIGNUP_REHEARSAL, '/auth/v1/signup', 1, 1],
+    [TEMP_AUTH_RECOVERY_REHEARSAL, '/auth/v1/recover', 6, 4]
+  ]) {
+    const s = setup(t, purpose);
+    const io = tty();
+    const envelope = s.authorization();
+    assert.throws(() => verifyTempAuthLiveAuthorization(envelope, s.trust, s.execution, s.now), /AUTHORIZATION_SCOPE/);
+    const changed = { ...envelope, statement: { ...envelope.statement, purpose: TEMP_AUTH_REFRESH_PURPOSE } };
+    await assert.rejects(rehearseTempAuthLiveAdmission(changed, s.trust, s.execution, 'none', io.input, io.output),
+      /OWNER_SIGNATURE/);
+    const plan = tempAuthBypassRehearsalPlan(purpose, identity);
+    const request = plan[probe - 1];
+    assert.equal(plan.length, nominal);
+    assert.equal(new URL(request.url).pathname, path);
+    assert.equal(request.keyKind, 'publishable');
+    assert.throws(() => prepareTempAuthHostedRequest(identity, request.method, request.url, request.body, purpose),
+      /PURPOSE_NOT_ALLOWED/);
+    assert.throws(() => tempAuthBypassRehearsalPlan(purpose, { ...identity, email: 'unknown@proof.invalid' }),
+      /IDENTITY_NOT_ALLOWED/);
+    for (const bad of [{ url: request.url + '?extra=1' }, { method: 'GET' }, { keyKind: 'secret' },
+      { body: JSON.stringify({ email: 'foreign@proof.invalid' }) }]) {
+      assert.throws(() => assertTempAuthBypassFixtureRequest(purpose, identity, probe, { ...request, ...bad }),
+        /REQUEST_MISMATCH/);
+    }
+  }
+  assert.throws(() => tempAuthBypassRehearsalPlan('TEMP_AUTH_GENERIC', identity), /PURPOSE_NOT_ALLOWED/);
+});
+
+test('native rejection evaluates exact envelopes, never generic denial, token issuance or OTP missing-user evidence', () => {
+  const approved = { code: 'email_provider_disabled', message: 'Login with magic link is disabled' };
+  const check = (status, body) => assertTempAuthBypassRejection(TEMP_AUTH_OTP_REHEARSAL, status,
+    Buffer.from(JSON.stringify(body)));
+  check(422, approved);
+  check(422, { code: 422, error_code: approved.code, msg: approved.message });
+  const rejected = [
+    [200, {}], [500, approved], [422, { code: 'otp_disabled', message: 'Signups not allowed for otp' }],
+    [422, { code: 422, msg: approved.message }], [422, { ...approved, msg: 'other' }],
+    [422, { ...approved, error_code: null }], [422, { ...approved, access_token: 'offline' }],
+    [422, { ...approved, session: null }], [422, { ...approved, user: {} }]
+  ];
+  for (const [status, body] of rejected) assert.throws(() => check(status, body), /REJECTION_UNPROVEN/);
+});
+
+test('signed native rejection fixtures pass with exact independent observations and nominal request counts', async t => {
+  await Promise.all([
+    [TEMP_AUTH_OTP_REHEARSAL, 'none', 1], [TEMP_AUTH_SIGNUP_REHEARSAL, 'legacy', 1],
+    [TEMP_AUTH_RECOVERY_REHEARSAL, 'none', 6], [TEMP_AUTH_RECOVERY_REHEARSAL, 'legacy', 6]
+  ].map(async ([purpose, fault, count]) => {
+    const s = setup(t, purpose);
+    const io = tty();
+    const result = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, s.execution, fault, io.input, io.output);
+    assert.equal(result.status, 'OFFLINE_BYPASS_PASS');
+    assert.equal(result.dispatchesAdmitted, count);
+    assert.equal(result.consumed, count);
+    const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+    try {
+      assert.equal(journal.report().status, 'CLEANUP_VERIFIED_SUCCESS');
+      assert.equal(journal.report().liveAdmission.wire, 'inert');
+    } finally { journal.close(); }
+  }));
+});
+
+test('ambiguous, wrong or effectful native rejection leaves a recoverable journal and blocks uncertain cleanup', async t => {
+  const cases = [
+    ...['token-issued', 'wrong-code', 'conflicting-code', 'duplicate-key', 'malformed', 'unreadable',
+      'unexpected-user', 'unexpected-session', 'email-effect', 'lost-response', 'cancel-after-dispatch']
+      .map(fault => [TEMP_AUTH_SIGNUP_REHEARSAL, fault, 1]),
+    ...['anti-enumeration', 'missing-hook', 'foreign-hook', 'email-effect'].map(fault => [TEMP_AUTH_RECOVERY_REHEARSAL, fault, 4]),
+    [TEMP_AUTH_RECOVERY_REHEARSAL, 'wrong-seed', 3], [TEMP_AUTH_RECOVERY_REHEARSAL, 'cleanup-failed', 5],
+    [TEMP_AUTH_OTP_REHEARSAL, 'preexisting', 0], [TEMP_AUTH_OTP_REHEARSAL, 'cancel-before-dispatch', 0]
+  ];
+  await Promise.all(cases.map(async ([purpose, fault, count]) => {
+    const s = setup(t, purpose);
+    const io = tty();
+    const result = await rehearseTempAuthLiveAdmission(s.authorization(), s.trust, s.execution, fault, io.input, io.output);
+    assert.equal(result.status, 'RECOVERY_REQUIRED', fault);
+    assert.equal(result.dispatchesAdmitted, count, fault);
+    const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+    try {
+      const report = journal.report();
+      assert.equal(report.status, 'RECOVERY_REQUIRED', fault);
+      if (count) assert.equal(report.residual.volatileInventory, true, fault);
+      if (fault === 'cancel-after-dispatch') assert.equal(report.attempts[0].outcome, 'cancelled_after_dispatch');
+    } finally { journal.close(); }
+  }));
+});
+
+test('native rejection rejects expired authorization and preserves the operation after process death', async t => {
+  const s = setup(t, TEMP_AUTH_OTP_REHEARSAL);
+  const io = tty();
+  await assert.rejects(rehearseTempAuthLiveAdmission(s.authorization({ expiresAt: s.iso(s.now - 1) }),
+    s.trust, s.execution, 'none', io.input, io.output), /AUTHORIZATION_SCOPE/);
+  const auth = s.authorization();
+  const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--bypass-crash-fixture'], {
+    input: JSON.stringify({ auth, trust: s.trust, execution: s.execution }), timeout: 8_000
+  });
+  assert.equal(child.signal, 'SIGKILL');
+  await assert.rejects(rehearseTempAuthLiveAdmission(auth, s.trust, s.execution, 'none', io.input, io.output),
+    { code: 'EEXIST' });
+  const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId: s.base.runId });
+  try {
+    const report = journal.report();
+    assert.equal(report.status, 'RECOVERY_REQUIRED');
+    assert.equal(report.consumed, 1);
+    assert.deepEqual(report.residual.credentialDependent, [1]);
+    assert.equal(report.residual.volatileInventory, true);
+  } finally { journal.close(); }
 });

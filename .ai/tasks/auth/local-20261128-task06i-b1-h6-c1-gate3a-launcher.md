@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Gate 3A **MERGED** via [PR #54](https://github.com/im-tnyx/Tio-Workspace/pull/54) · Gate 3B HOOK-01/SESSION-01 hosted **PASS** · HOOK-02 **OFFLINE TESTED / REVIEW_PENDING** · further LIVE **BLOCKED** |
+| Status | Gate 3A **MERGED** via [PR #54](https://github.com/im-tnyx/Tio-Workspace/pull/54) · Gate 3B HOOK-01/02 and SESSION-01 hosted **PASS (3/18)** · BYPASS-01/02/05 offline scope · further LIVE **BLOCKED** |
 | Implementation owner | Codex root |
 | Previous owner | Gate 2 closed in [PR #53](https://github.com/im-tnyx/Tio-Workspace/pull/53) |
 | Last commit agent | Codex root, exact HEAD and committed raw-byte digest recorded in the feature PR |
@@ -80,3 +80,26 @@ P2-C offline validation on the final source: targeted transport/admission tests 
 ### Remaining hosted verification order
 
 After separate authorization for each bounded run: verify BYPASS-01 (native OTP disabled), BYPASS-02 (signup disabled), then BYPASS-05 (recovery email hook suppression) with isolated synthetic identities and precise provider errors. SESSION-02/03 require a fresh password-origin baseline, controlled Admin password update, and a correlated post-update session rejection; a generic expired/invalid JWT is insufficient. SESSION-04/05 need separately approved private Data API/Storage consumer fixtures and cleanup. BYPASS-03/04, HOOK-03/04 and SESSION-06 are provider-precondition-blocked without genuine challenge delivery or deployed consumer. HOOK-05/06/07 remain Layer A PostgreSQL-only, not hosted PASS. No other probe is implemented in this PR.
+
+## HOOK-02 evidence closeout and native Auth rejection rehearsals
+
+Implementation owner: Codex root. Scope: the owner-authorized offline BYPASS-01/02/05 review branch from protected main `fd8ea2af5345712681391ac77c5727e39f21fa38` and approved 13-file runtime SHA-256 `7f7bfc8f6e2a6817895dc8f93a5c795b74e5e1323123ee7b1dd07fb8f43a1ec0`.
+
+- TEMP run `h4-951b7f4c-0b64-40ba-9271-6a852239a583`: **HOOK-02 hosted PASS**, nine admitted/consumed requests, one refresh exchange, zero retries, nine correlated provider edge rows. Correlated local logout was HTTP 204, exact seed deletion HTTP 200 and final seed absence HTTP 404. Independent exact-identity counts reported zero users and sessions. Read-only journal reopening confirmed `CLEANUP_VERIFIED_SUCCESS` with no residual obligations.
+- Credential format is **UNKNOWN**. Rotation and session correlation passed runtime checks. Minimum observed journal dispatch spacing was 1,014 ms. Actual network send timestamps were not captured.
+- Sanitized launcher receipt SHA-256 `d55a3a13b462eaa45da49d23923598e7f44232e3a0fcc6b7a9933db183924b1a`. Evidence report SHA-256 `f362cbd150d69e5a172a7da31e951effe8a6a320f7c827f5e4d84eb27b3df388`. Durable journal SHA-256 `2b107ad8522659af068709560e70e16a0ab17bc92e488b659c9b8a643c73f0a5`.
+- Empty confirmation for `h4-5e50f3a0-657b-4273-b1ec-7a7e06503143` ended before dispatch (0 requests, no journal or run receipt). Retain its existing admission artifacts and all historical consumed journals.
+
+### Minimum authored requests and independent evidence
+
+| Purpose | Nominal Auth requests | Evidence gate |
+|---|---:|---|
+| `TEMP_AUTH_BYPASS_01_OTP` | 1 | One email OTP request. Independent exact-email user/session absence before and after. Pinned email magic-link disable branch returns HTTP 422 with `email_provider_disabled` and the precise magic-link-disabled message. The no-create branch can return `otp_disabled` merely because the identity is missing, so that response alone cannot prove endpoint disablement. |
+| `TEMP_AUTH_BYPASS_02_SIGNUP` | 1 | One email/password signup for an isolated synthetic identity. Independent exact-email user/session absence before and after. Require HTTP 422 and `signup_disabled`. Auth UUID lookup alone cannot detect a user created with a provider-generated UUID. |
+| `TEMP_AUTH_BYPASS_05_RECOVERY` | 6 | Exact seed UUID pre-absence, admin creation, verified ownership readback, one recovery request, proof-bound deletion and final exact UUID absence. Additionally require independent identity reconciliation and correlated Send Email Hook evidence for the pinned hook URI, SQLSTATE `42501` and the exact recovery suppression message. |
+
+Independent checks are outside the Auth request budget and need a separate trusted evidence channel before hosted activation. The shared hard ceiling is 25, cleanup reserve 0, minimum pacing 1,000 ms and retries 0. A failed or ambiguous step retains recovery obligations without granting deletion authority. The source pin is Supabase Auth `0725a1d90cd9fbbb2a26f3baf18afd400a436f66`: [OTP guard](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/api/otp.go), [magic-link guard](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/api/magic_link.go), [signup guard](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/api/signup.go), [recovery transaction](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/api/recover.go) and [hook error wrapping](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/hooks/v0hooks/manager.go). The [Supabase error guide](https://supabase.com/docs/guides/auth/debugging/error-codes) and [Send Email Hook docs](https://supabase.com/docs/guides/auth/auth-hooks/send-email-hook) provide the public contract. The pinned recovery handler can return 200 for an unknown user. The hook manager wraps PostgreSQL exceptions as HTTP 500; an HTTP 500 or a URI alone cannot attribute the underlying SQL exception.
+
+Each new purpose is admitted only by the signed offline fixture path. Native receipt dispatch rejects all three purposes. The fixtures share deadline and request accounting, the duplicate-aware parser and the durable journal. The signed run UUID fixes the fixture identity so recovery can identify it after process death. The recovery fixture reaches its deletion step only after exact ID/email ownership readback, zero session and email effects, and request-correlated hook evidence. Its fixture cleanup receipt grants no hosted deletion authority. Live activation still needs independently authenticated exact-identity observations and a provider event that correlates the actual recovery request to the approved hook's SQL exception. The existing eight- and nine-request pilot plans remain distinct from these rehearsals.
+
+**Hosted verification 3/18 · immediate access-token invalidation and atomic conditional deletion UNVERIFIED · further LIVE BLOCKED · Production Real Auth STRICT NO-GO.**
