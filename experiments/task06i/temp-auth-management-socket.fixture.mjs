@@ -13,9 +13,13 @@ export function request(options, onResponse) {
   class MemoryAgent extends Agent {
     createConnection() {
       let packet = Buffer.alloc(0);
+      let responseCompleted = false;
       const socket = new Duplex({
         read() {},
         write(bytes, encoding, done) {
+          if (bytes.length === 0) return done();
+          scenario.nonemptyWrites.push(options.hostname);
+          if (responseCompleted) return done();
           packet = Buffer.concat([packet, bytes]);
           const boundary = packet.indexOf('\r\n\r\n');
           if (boundary >= 0) {
@@ -23,6 +27,7 @@ export function request(options, onResponse) {
             const length = Number(/^content-length: (\d+)\r?$/im.exec(headers)?.[1]);
             if (packet.length >= boundary + 4 + length) {
               const body = packet.subarray(boundary + 4).toString('utf8');
+              responseCompleted = true;
               const { status, payload } = scenario.reply(options, headers, body);
               const response = Buffer.from(payload);
               this.push(Buffer.from('HTTP/1.1 ' + status + ' Fixture\r\nConnection: close\r\nContent-Length: ' +

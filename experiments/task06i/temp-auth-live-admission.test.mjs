@@ -84,7 +84,8 @@ test('native Management evidence over in-memory HTTPS', async t => {
     const userId = runId.slice(3);
     const email = 'tio-test-h5-' + userId + '@proof.invalid';
     const io = tty([...synthetic, evidenceCredential]);
-    const sent = [];
+    const completedRequests = [];
+    const nonemptyWrites = [];
     const opened = [];
     const nonces = new Set();
     let firstRow;
@@ -107,7 +108,7 @@ test('native Management evidence over in-memory HTTPS', async t => {
       if (fault === 'cancelled') controller.abort();
     }
     function reply(options, headers, body) {
-      sent.push(options.hostname);
+      completedRequests.push(options.hostname);
       assert.equal(options.protocol, 'https:');
       assert.equal(options.servername, options.hostname);
       assert.equal(options.port, 443);
@@ -147,19 +148,22 @@ test('native Management evidence over in-memory HTTPS', async t => {
       if (fault === 'post-ambiguous' && phase === 'after') return { status: 201, payload: JSON.stringify([row, row]) };
       return { status: 201, payload: JSON.stringify([fault === 'post-replayed' ? firstRow : row]) };
     }
-    const dispatch = () => socketScenario.run({ opened, reply, beforeSecureConnect }, () =>
+    const dispatch = () => socketScenario.run({ opened, nonemptyWrites, reply, beforeSecureConnect }, () =>
       native.executeAdmittedRun(envelope, s.trust, { fixtureFault: null, input: io.input, output: io.output,
         readExecution: () => drift ? { ...s.execution, digest: '0'.repeat(64) } : s.execution }));
     if (fault === 'recovery-blocked') {
       await assert.rejects(dispatch(), /AUTHORIZATION_SCOPE/);
       assert.deepEqual(opened, []);
+      assert.deepEqual(nonemptyWrites, []);
       return;
     }
     const result = await dispatch();
     const post = fault.startsWith('post-') || fault === 'accepted';
     const blockedAtSend = ['expired', 'cancelled', 'runtime-changed'].includes(fault);
     assert.deepEqual(opened, post ? [management, authHost, management] : [management]);
-    assert.deepEqual(sent, blockedAtSend ? [] : opened);
+    assert.deepEqual(completedRequests, blockedAtSend ? [] : opened);
+    if (blockedAtSend) assert.deepEqual(nonemptyWrites, []);
+    else assert.ok(nonemptyWrites.length >= completedRequests.length);
     assert.equal(result.consumed, post ? 1 : 0);
     assert.equal(result.dispatchesAdmitted, post ? 1 : 0);
     assert.equal(result.evidenceRequestsAdmitted, post ? 2 : 1);
