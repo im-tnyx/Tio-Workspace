@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Gate 3A **MERGED** via [PR #54](https://github.com/im-tnyx/Tio-Workspace/pull/54) · Gate 3B HOOK-01/02 and SESSION-01 hosted **PASS (3/18)** · BYPASS-01/02/05 offline scope · further LIVE **BLOCKED** |
+| Status | Gate 3A **MERGED** via [PR #54](https://github.com/im-tnyx/Tio-Workspace/pull/54) · Gate 3B TEMP hosted **PASS** for HOOK-01/02, SESSION-01 and BYPASS-01/02 · protected baseline **3/18**, proposed closeout **5/18** · BYPASS-05 and further LIVE **BLOCKED** |
 | Implementation owner | Codex root |
 | Previous owner | Gate 2 closed in [PR #53](https://github.com/im-tnyx/Tio-Workspace/pull/53) |
 | Last commit agent | Codex root, exact HEAD and committed raw-byte digest recorded in the feature PR |
@@ -125,3 +125,29 @@ For BYPASS-05, the authenticated TEMP logs discovery queried aggregate field cov
 Per-probe operational execution requires the reviewed merged runtime, freshly verified TEMP evidence channel and the owner's separate signed authorization. The review introduces no new hosted PASS.
 
 **Hosted verification 3/18 · immediate access-token invalidation and atomic conditional deletion UNVERIFIED · further LIVE BLOCKED · Production Real Auth STRICT NO-GO.**
+
+## Combined BYPASS hosted evidence closeout
+
+The owner authorized a documentation-only closeout. The [canonical matrix](../../../experiments/task06i/h5-temp-readiness.md#existing18-scenario-readiness-matrix) proposes **5/18** on merge. Protected main records **3/18** at the PR #58 baseline. This closeout adds BYPASS-01 and BYPASS-02 to the prior HOOK-01, HOOK-02 and SESSION-01 passes.
+
+Both runs used TEMP project `wvdabiwbaavfggcmpizd`, reviewed HEAD `9f03f83e11e5d3b5bdbb70a82ca787eaf9697aeb`, merged HEAD `ce54fe59b1309f450b563c3f239565b3d59da2b2` and tree `bb24d09def65dbb37fa49f142469fe2988952a6d`. The 13-file runtime SHA-256 is `e9837b3dd612fe4a6386a2b4a989975cca2a2425093b230d997be46563f33845`. [Protected runtime merge](https://github.com/im-tnyx/Tio-Workspace/pull/58) · [Formal runtime approval](https://github.com/im-tnyx/Tio-Workspace/pull/58#pullrequestreview-6104338851)
+
+| Probe and signed purpose | Run ID | Accepted hosted result | Request accounting |
+|---|---|---|---|
+| BYPASS-01 · `TEMP_AUTH_BYPASS_01_OTP` | `h4-09132aeb-a82f-4db6-b0e8-8be923aa92cd` | **PASS**. HTTP 422 `email_provider_disabled` with `Login with magic link is disabled`. | 1 Auth dispatch and response, 1 Management observation before and 1 after, 0 retries, 0 deletions |
+| BYPASS-02 · `TEMP_AUTH_BYPASS_02_SIGNUP` | `h4-2257559e-371b-4b3c-8864-14d04e5c5750` | **PASS**. HTTP 422 `signup_disabled` with `Signups not allowed for this instance`. | 1 Auth dispatch and response, 1 Management observation before and 1 after, 0 retries, 0 deletions |
+
+Both runs returned two fresh authoritative observations of the exact run identity. Each observation had zero matching users, zero sessions and no foreign UUID. Both reopened journals show `CLEANUP_VERIFIED_SUCCESS` with zero residual obligations. The counts describe the signed runs. Credential qualification and operational preflight were outside those counts.
+
+| Probe | Sanitized evidence SHA-256 | Independent review SHA-256 | Review completed (UTC) |
+|---|---|---|---|
+| BYPASS-01 | `02ebacf7778556bcab5fdb12a526c522da777711d0b75b3da1351db79d78e431` | `d7b6f855e63385e382310d02219fbb23e4b22c1e9306797dc2056f76b5990a78` | `2026-11-30T14:05:37Z` |
+| BYPASS-02 | `54a3dec8babe049c3ee63325b6cf573e72bc0c16875c621428515d85a9755224` | `6caa41e6711f519a7283cbc4889306dabe352fb43d7986bd4d09a2e999e940d4` | `2026-11-30T14:20:46.297Z` |
+
+The separate Codex evidence reviewer `/root/bypass01_evidence_review` recorded `ACCEPTED_WITH_EXPLICIT_LIMITATIONS` for both runs. The reviewer read and hashed actual artifacts via local `docker exec --user node` in network-disabled private containers with read-only mounts. First access was `2026-11-30T14:04:36.499Z` for BYPASS-01 and `2026-11-30T14:18:51Z` for BYPASS-02. This provenance is distinct from the formal PR #58 runtime approval by `im-tio`. The signed artifacts, raw journals and private evidence remain in private custody.
+
+- Edge correlation uses method, path, status and a bounded time window. The journal retains no shared provider request ID. Journal dispatch timestamps describe local admission accounting.
+- Independent email delivery telemetry was not inspected. Point-in-time database absence does not establish absence of transient effects.
+- BYPASS-01's original envelope and signature were not retained, so standalone signature re-verification is unavailable. BYPASS-02's original Ed25519 signature, canonical payload and journal admission digest binding were independently verified. That verification applies only to the BYPASS-02 run.
+
+Next implementation scope, subject to separate owner authorization, is **SESSION-02/03**. Establish an exact password-origin baseline, perform a controlled password reset, and correlate the resulting session revocation to that baseline. BYPASS-05 hosted remains **BLOCKED**. Immediate access-token invalidation and atomic conditional deletion remain **UNVERIFIED**. Further LIVE remains **BLOCKED**. Production Real Auth remains **STRICT NO-GO**.

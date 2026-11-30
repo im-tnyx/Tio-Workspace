@@ -1,6 +1,6 @@
 # H5 — Seed lifecycle and future TEMP readiness
 
-H5 is **MERGED / OFFLINE TESTED** via [PR #49](https://github.com/im-tnyx/Tio-Workspace/pull/49). The TEMP proposal requires a separate owner decision. Hosted verification remains **0/18**, hosted atomic conditional deletion **UNVERIFIED**, LIVE **NOT AUTHORIZED / BLOCKED**, Production Real Auth **STRICT NO-GO**, hosted mutations **0**, and added infrastructure cost **$0**.
+H5 was **MERGED / OFFLINE TESTED** via [PR #49](https://github.com/im-tnyx/Tio-Workspace/pull/49), with hosted verification **0/18**, hosted mutations **0** and added infrastructure cost **$0** at that checkpoint. The [hosted verification matrix](#existing18-scenario-readiness-matrix) records subsequent authorized TEMP evidence.
 
 Authority: [H5 archive and merge receipt](../../.ai/archive/2026/local-20261127-task06i-b1-h5-seed-temp-readiness.md#h5-merged-closeout-receipt), [H3 history](../../.ai/archive/2026/local-20261124-task06i-b1-h3-subset-runner-storage.md), [H4 R1–R9 history](../../.ai/archive/2026/local-20261126-task06i-b1-h4-durable-recovery.md), [security](../../docs/04-AUTH-AND-SECURITY.md), [review workflow](../../docs/11-PR-REVIEW-WORKFLOW.md).
 
@@ -78,30 +78,32 @@ Automatic retries are not proposed. Failed mutating probe/cleanup attempts remai
 
 ## Existing18-scenario readiness matrix
 
-Source of IDs and readiness is `HOSTED_PROBE_SPECIFICATIONS`, canonical dependencies and actual `createHostedDispatcher()` cases in [runner](hosted-probe-runner.mjs), not a new matrix of invented probes. Costs below are **incremental probe requests** after prerequisites, excluding the lifecycle totals above. All hosted outcomes remain NOT TESTED. `I` = existing implemented/offline-tested10; `P` = provider prerequisites missing5; `L` = LayerA only / unsupported hosted direct probe3.
+The IDs, dependencies and historical H5 request costs come from `HOSTED_PROBE_SPECIFICATIONS` and `createHostedDispatcher()` in the [runner](hosted-probe-runner.mjs). Incremental Auth costs exclude lifecycle and independent Management observations. `I` = implemented and offline-tested; `P` = provider prerequisites missing; `L` = Layer A only or unsupported as a direct hosted probe.
+
+The protected PR #58 baseline records **3/18**. This closeout proposes **5/18** on merge by adding the independently accepted BYPASS-01 and BYPASS-02 TEMP results. The existing HOOK-01, HOOK-02 and SESSION-01 hosted passes remain in the count. All other rows lack a hosted PASS. See [run accounting and evidence digests](../../.ai/tasks/auth/local-20261128-task06i-b1-h6-c1-gate3a-launcher.md#combined-bypass-hosted-evidence-closeout).
 
 | Existing ID | Offline status / seed | Provider prerequisites | Incremental cost | Hosted PASS evidence / cleanup / blocker |
 |---|---|---|---:|---|
-| BYPASS-01 | I; synthetic A or B | Native OTP disabled; isolated public key | 1 | Actual422 structured disabled error, no tokens; reconcile any unexpected session/user. Failed scoped mutation stays residual in B; exclude from first proposed B run |
-| BYPASS-02 | I; synthetic A or B | Signup disabled | 1 | Actual signup-disabled rejection, no created UUID/token; unknown/unexpected user protected. Same B failed-effect limitation |
+| BYPASS-01 | I; run-owned synthetic identity | Native OTP disabled; isolated public key | 1 | **Hosted PASS (TEMP)**. HTTP 422 `email_provider_disabled`, exact message `Login with magic link is disabled`. Two authoritative absence observations and terminal cleanup verified. |
+| BYPASS-02 | I; run-owned synthetic identity | Signup disabled | 1 | **Hosted PASS (TEMP)**. HTTP 422 `signup_disabled`, exact message `Signups not allowed for this instance`. Two authoritative absence observations, terminal cleanup and original signature binding verified. |
 | BYPASS-03 | P; authorized disposable challenge identity | Genuine delivered OTP + custom access-token hook | 0 admitted now; future path1 | Hook-specific42501 after genuine challenge verification; no email/challenge generation authorized; fake OTP rejection is not PASS |
 | BYPASS-04 | P; separately authorized disposable challenge identity | Genuine magic-link/invite token + hook | 0 | Current direct dispatcher returns prerequisite missing without HTTP; cost cannot be validated until provider flow separately defined |
-| BYPASS-05 | I; synthetic A or B | Send Email Hook suppresses native recovery; no delivery | 1 | Hook-specific42501, anti-enumeration200 insufficient; same B failed-effect limitation |
-| HOOK-01 | I; password A or verified B | Custom token hook; password-confirmed fixture | 1 | Issued JWT identity/session, password AMR and `amr_authenticated`, lifetime≤300; register correlated session, revoke before cleanup |
-| HOOK-02 | I; same identity/session from HOOK-01 | Genuine refresh token; hook preserves AMR | 1 | Same exact user/session and valid refreshed claims; retain old/unknown session obligations |
+| BYPASS-05 | I; synthetic A or B | Send Email Hook suppresses native recovery; no delivery | 1 | **Hosted BLOCKED**. Request-correlated recovery hook evidence and SQLSTATE `42501` remain unavailable. |
+| HOOK-01 | I; password A or verified B | Custom token hook; password-confirmed fixture | 1 | **Hosted PASS (TEMP)**. Issued JWT identity/session, password AMR and `amr_authenticated`, lifetime≤300; register correlated session, revoke before cleanup |
+| HOOK-02 | I; same identity/session from HOOK-01 | Genuine refresh token; hook preserves AMR | 1 | **Hosted PASS (TEMP)**. Same exact user/session and valid refreshed claims; retain old/unknown session obligations |
 | HOOK-03 | P; authorized OTP identity | Native OTP challenge reaching hook | 0 | Dispatcher prerequisite block; no valid hosted contract path established |
 | HOOK-04 | P; authorized magic-link identity | Genuine challenge reaching hook | 0 | Dispatcher prerequisite block; no magic-link/email operation allowed in H5 |
 | HOOK-05 | L; no hosted seed | Direct mixed-AMR hook invocation unsupported | 0 | Existing local PostgreSQL negative contract; not a hosted endpoint PASS |
 | HOOK-06 | L; no hosted seed | Direct malformed-AMR hook invocation unsupported | 0 | Existing local PostgreSQL malformed/missing-AMR coverage; no hosted direct probe |
 | HOOK-07 | L; no hosted seed | Direct hook error/timeout injection unsupported | 0 | Offline contract coverage only; no invented hosted injection endpoint |
-| SESSION-01 | I; HOOK-01 same seed/session | Auth GET user accepts exact session | 1 | Durable exact user/session baseline200; retain session credential until verified cleanup |
+| SESSION-01 | I; HOOK-01 same seed/session | Auth GET user accepts exact session | 1 | **Hosted PASS (TEMP)**. Durable exact user/session baseline200; retain session credential until verified cleanup |
 | SESSION-02 | I; SESSION-01 same seed/session | Admin update + precise revocation behavior | 2 | Password update200 + independent structured session rejection; A restores original password, B deletes only after private session/Storage gates |
 | SESSION-03 | I; post-reset same seed/session | SESSION-02 + exact baseline | 1 | Structured session-not-found/revoked rejection with exact correlated baseline; generic unauthorized/expired token insufficient |
 | SESSION-04 | I; revoked same seed/session | Private test table/RLS grants and unexpired JWT | 1 | Actual stateless Data API access with exact revoked session and bounded lifetime; fixture deployment still gated |
 | SESSION-05 | I; revoked same owner + verified Storage | Private bucket/object ownership, exact run path, unexpired JWT | 1 | Actual Storage consumer response after revocation; preserve conditional cleanup. Combined B terminal path not validated; read classification must not resolve unrelated Storage |
 | SESSION-06 | P; revoked same seed/session | Deployed auth-user Edge Function + provider rejection semantics | 0 admitted now; direct fixture path1 | Edge Function precise session rejection, not generic401/403; deployment and evidence absent |
 
-Supported classification describes existing offline probe behavior, not automatic B terminal completeness or hosted readiness. Do not combine all18 into one run to force a PASS. The first future B proposal below deliberately selects only the demonstrated15-request Storage/authentication subset.
+The next proposed implementation scope is **SESSION-02/03**, covering controlled password reset and correlated session revocation. It requires separate owner authorization. Immediate access-token invalidation and atomic conditional deletion remain **UNVERIFIED**. Further LIVE execution remains **BLOCKED** and Production Real Auth remains **STRICT NO-GO**. The H5 proposal below records the historical 15-request Storage/Auth subset.
 
 ## TEMP prerequisite checklist
 
