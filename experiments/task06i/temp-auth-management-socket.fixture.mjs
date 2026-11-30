@@ -24,7 +24,7 @@ export function request(options, onResponse) {
           const boundary = packet.indexOf('\r\n\r\n');
           if (boundary >= 0) {
             const headers = packet.subarray(0, boundary).toString('ascii');
-            const length = Number(/^content-length: (\d+)\r?$/im.exec(headers)?.[1]);
+            const length = Number(/^content-length: (\d+)\r?$/im.exec(headers)?.[1] ?? 0);
             if (packet.length >= boundary + 4 + length) {
               const body = packet.subarray(boundary + 4).toString('utf8');
               responseCompleted = true;

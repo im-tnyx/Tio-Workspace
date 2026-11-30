@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Gate 3A **MERGED** via [PR #54](https://github.com/im-tnyx/Tio-Workspace/pull/54) · Gate 3B TEMP hosted **PASS** for HOOK-01/02, SESSION-01 and BYPASS-01/02 · protected baseline **3/18**, proposed closeout **5/18** · BYPASS-05 and further LIVE **BLOCKED** |
+| Status | Gate 3A **MERGED** via [PR #54](https://github.com/im-tnyx/Tio-Workspace/pull/54) · Gate 3B hosted verification **5/18** since [PR #59](https://github.com/im-tnyx/Tio-Workspace/pull/59) · SESSION-02/03 offline scope · BYPASS-05 and further LIVE **BLOCKED** |
 | Implementation owner | Codex root |
 | Previous owner | Gate 2 closed in [PR #53](https://github.com/im-tnyx/Tio-Workspace/pull/53) |
 | Last commit agent | Codex root, exact HEAD and committed raw-byte digest recorded in the feature PR |
@@ -128,7 +128,7 @@ Per-probe operational execution requires the reviewed merged runtime, freshly ve
 
 ## Combined BYPASS hosted evidence closeout
 
-The owner authorized a documentation-only closeout. The [canonical matrix](../../../experiments/task06i/h5-temp-readiness.md#existing18-scenario-readiness-matrix) proposes **5/18** on merge. Protected main records **3/18** at the PR #58 baseline. This closeout adds BYPASS-01 and BYPASS-02 to the prior HOOK-01, HOOK-02 and SESSION-01 passes.
+The owner authorized the documentation-only closeout in PR #59. The [canonical matrix](../../../experiments/task06i/h5-temp-readiness.md#existing18-scenario-readiness-matrix) advanced from the prior PR #58 baseline of **3/18** to **5/18** on merge. The closeout added BYPASS-01 and BYPASS-02 to the prior HOOK-01, HOOK-02 and SESSION-01 passes.
 
 Both runs used TEMP project `wvdabiwbaavfggcmpizd`, reviewed HEAD `9f03f83e11e5d3b5bdbb70a82ca787eaf9697aeb`, merged HEAD `ce54fe59b1309f450b563c3f239565b3d59da2b2` and tree `bb24d09def65dbb37fa49f142469fe2988952a6d`. The 13-file runtime SHA-256 is `e9837b3dd612fe4a6386a2b4a989975cca2a2425093b230d997be46563f33845`. [Protected runtime merge](https://github.com/im-tnyx/Tio-Workspace/pull/58) · [Formal runtime approval](https://github.com/im-tnyx/Tio-Workspace/pull/58#pullrequestreview-6104338851)
 
@@ -150,4 +150,25 @@ The separate Codex evidence reviewer `/root/bypass01_evidence_review` recorded `
 - Independent email delivery telemetry was not inspected. Point-in-time database absence does not establish absence of transient effects.
 - BYPASS-01's original envelope and signature were not retained, so standalone signature re-verification is unavailable. BYPASS-02's original Ed25519 signature, canonical payload and journal admission digest binding were independently verified. That verification applies only to the BYPASS-02 run.
 
-Next implementation scope, subject to separate owner authorization, is **SESSION-02/03**. Establish an exact password-origin baseline, perform a controlled password reset, and correlate the resulting session revocation to that baseline. BYPASS-05 hosted remains **BLOCKED**. Immediate access-token invalidation and atomic conditional deletion remain **UNVERIFIED**. Further LIVE remains **BLOCKED**. Production Real Auth remains **STRICT NO-GO**.
+PR #59 merged this documentation closeout at `1c1072858503be4c00c6970c2c219e3c76bf7574`. Canonical hosted verification is **5/18**. The owner authorized offline SESSION-02/03 implementation against that baseline. Hosted execution requires separate authorization. BYPASS-05 hosted remains **BLOCKED**. Immediate access-token invalidation and atomic conditional deletion remain **UNVERIFIED**. Further LIVE remains **BLOCKED**. Production Real Auth remains **STRICT NO-GO**.
+
+### SESSION-02/03 offline request contract
+
+One signed purpose, `TEMP_AUTH_SESSION_02_03_ADMIN_RESET`, binds one fresh synthetic user, the reviewed TEMP runtime and the three scoped credential digests. The normal path uses ten Auth requests and four separately accounted read-only Management observations. Auth hard ceiling is 25, cleanup reserve and retries are zero, and consecutive native Auth sends are at least 1,000 ms apart.
+
+| Auth ordinal | Method and path | Required evidence |
+|---|---|---|
+| 1 | `GET /auth/v1/admin/users/{seed UUID}` | Structured seed absence after an authoritative Management observation of no user or session for the run identity |
+| 2 | `POST /auth/v1/admin/users` | Exact returned seed UUID and email, with creation intent already durable |
+| 3 | `GET /auth/v1/admin/users/{seed UUID}` | Exact seed identity and creation proof |
+| 4 | `POST /auth/v1/token?grant_type=password` | Genuine password-origin credential, exact user, issuer, password AMR and session UUID, with a bounded JWT lifetime |
+| 5 | `GET /auth/v1/user` | Exact user with original, unexpired session token; fresh Management readback confirms the tracked session and no other sessions |
+| 6 | `PUT /auth/v1/admin/users/{seed UUID}` | One password-only update and HTTP 200 with exact seed identity; reset intent persisted before send |
+| 7 | `GET /auth/v1/user` | Same unexpired token yields HTTP 403 `session_not_found`; authoritative Management readback confirms the user still exists and no sessions survive; SESSION-02 proof |
+| 8 | `GET /auth/v1/user` | Separate SESSION-03 endpoint observation using the same unexpired token and the proven SESSION-02 reset outcome |
+| 9 | `DELETE /auth/v1/admin/users/{seed UUID}` | Existing proof-bound seed deletion |
+| 10 | `GET /auth/v1/admin/users/{seed UUID}` | Structured final absence and authoritative final Management readback of zero matching users and sessions |
+
+The pinned Admin handler invokes `UpdatePassword(tx, nil)` and the model removes the user's sessions in the password-change transaction. The pinned session lookup returns HTTP 403 with `session_not_found` for a missing referenced session. SESSION-02 needs the confirmed update, a correlated rejection and independent authoritative absence of sessions. SESSION-03 needs its own correlated Auth endpoint rejection after SESSION-02 evidence. Failures retain durable recovery obligations. No logout substitutes for the update or for either rejection. This evidence concerns the Auth endpoint and the exact synthetic session. [Admin source](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/api/admin.go#L217-L250) · [Password update model](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/models/user.go) · [Session lookup](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/api/auth.go#L156-L168) · [Admin update reference](https://supabase.com/docs/reference/javascript/auth-admin-updateuserbyid) · [Auth errors](https://supabase.com/docs/guides/auth/debugging/error-codes)
+
+Future operational prerequisites are an independently approved merged runtime, administrator-installed trust for that exact runtime, fresh TEMP Auth settings and hook catalog evidence, scoped evidence credentials with primary/RLS visibility, restricted dual-host egress, a new signed run ID and final owner confirmation. Hosted verification remains **5/18**. The Auth endpoint result does not demonstrate immediate invalidation for consumers that only check a stateless JWT. A provider response or Management query shape that differs from the pinned contract leaves the run in recovery.

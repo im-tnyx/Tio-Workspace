@@ -3,7 +3,8 @@ import { request } from 'node:https';
 import { REQUEST_INTERVAL_MS } from './offline-recovery-journal.mjs';
 import { assertRunRequestNotAborted } from './run-request-budget.mjs';
 import { TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE,
-  assertTempAuthBypassRejection, assertTempAuthRequest, assertTempAuthResponse, classifyTempAuthBypassIdentity,
+  TEMP_AUTH_SESSION_RESET_PURPOSE, assertTempAuthBypassRejection, assertTempAuthRequest, assertTempAuthResponse,
+  classifyTempAuthBypassIdentity, classifyTempAuthResetIdentity, prepareTempAuthResetIdentityQuery,
   isCanonicalTempAuthRefreshCredential, isTempAuthNativeRejection, prepareTempAuthBypassIdentityQuery,
   tempAuthBypassRehearsalPlan, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { useTempAuthOperatorKey } from './temp-auth-operator-credentials.mjs';
@@ -46,9 +47,16 @@ export function prepareTempAuthHostedRequest(seed, method, url, requestBody, pur
   const adminCreate = url === plan[1].url;
   const passwordGrant = url === plan[3].url;
   const refreshGrant = purpose === TEMP_AUTH_REFRESH_PURPOSE && url === plan[4].url;
-  const usesSession = url === plan[plan.length - 4].url || url === plan[plan.length - 3].url;
+  const resetsPassword = purpose === TEMP_AUTH_SESSION_RESET_PURPOSE && method === 'PUT';
+  const usesSession = url === TEMP_AUTH_ORIGIN + '/auth/v1/user' || url === TEMP_AUTH_ORIGIN + '/auth/v1/logout?scope=local';
   let body = null;
-  if (adminCreate || passwordGrant || refreshGrant) {
+  if (resetsPassword) {
+    if (typeof seed.resetPassword !== 'string' || !/^[A-Za-z0-9_-]{32}aA1!$/.test(seed.resetPassword) ||
+        seed.resetPassword === seed.password || requestBody !== JSON.stringify({ password: seed.resetPassword })) {
+      throw new Error('TEMP_AUTH_RESET_REQUEST_BODY_MISMATCH');
+    }
+    body = Object.freeze({ password: seed.resetPassword });
+  } else if (adminCreate || passwordGrant || refreshGrant) {
     const fields = adminCreate ? ['id', 'email', 'password', 'email_confirm'] :
       refreshGrant ? ['refresh_token'] : ['email', 'password'];
     if (typeof requestBody === 'string' && requestBody.length <= (refreshGrant ? 4096 : 1024)) {
@@ -131,7 +139,8 @@ export async function dispatchTempAuthHostedRequest({ authority }) {
 export function readAuthenticatedTempAuthBypassIdentity(authority) {
   const { scope, startedAt, expiresAt, monotonicExpiresAt, signal, check, withKey } =
     consumeTempAuthBypassEvidenceDispatch(authority);
-  const requestBody = prepareTempAuthBypassIdentityQuery(scope);
+  const requestBody = scope.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE
+    ? prepareTempAuthResetIdentityQuery(scope) : prepareTempAuthBypassIdentityQuery(scope);
   const prepared = { evidenceScope: scope, startedAt,
     options: nativeOptions(MANAGEMENT_HOST, 'POST', '/v1/projects/' + TEMP_AUTH_PROJECT + '/database/query/read-only') };
   return withKey(key => sendTempAuthRequest({ prepared, key, requestBody, expiresAt, monotonicExpiresAt, signal,
@@ -156,7 +165,9 @@ export async function readTempAuthHostedResponse(prepared, response) {
     try {
       if (prepared.evidenceScope) {
         if (status !== 201) throw new Error('TEMP_AUTH_BYPASS_EVIDENCE_STATUS');
-        return classifyTempAuthBypassIdentity(bytes, prepared.evidenceScope, prepared.startedAt, Date.now());
+        const classify = prepared.evidenceScope.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE
+          ? classifyTempAuthResetIdentity : classifyTempAuthBypassIdentity;
+        return classify(bytes, prepared.evidenceScope, prepared.startedAt, Date.now());
       }
       if (prepared.rejectionPurpose) {
         assertTempAuthBypassRejection(prepared.rejectionPurpose, status, bytes);

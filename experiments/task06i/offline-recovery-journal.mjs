@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { types } from 'node:util';
 import { assertRecoveryStorageObservation } from './conditional-storage-fixture.mjs';
 import { validateSessionResolutionJournalEvidence } from './session-revocation-evidence.mjs';
+import { TEMP_AUTH_RESET_OBSERVATIONS } from './temp-auth-pilot-contract.mjs';
 import { consumeLiveCleanupResolution, validateLiveAuthDeletion } from './hosted-probe-runner.mjs';
 
 export const RECOVERY_PROJECT = 'wvdabiwbaavfggcmpizd';
@@ -135,7 +136,7 @@ function replay(events, mode) {
   const state = { attempts: [], absentThrough: 0, lastVerifiedAbsenceOrdinal: 0, ownership: null, terminal: false,
     inventoryKinds: new Set(), obligations: new Map(), reservations: new Map(), resolvedAttempts: new Set(),
     storageResolvedAttempts: new Set(), seeds: new Map(), recovery: false, liveAdmission: null,
-    bypassEvidence: new Map() };
+    bypassEvidence: new Map(), sessionResetEvidence: new Map(), sessionResetRejections: new Map() };
   const invalid = () => { throw fail('INVALID_RECOVERY_TRANSITION'); };
   if (!Array.isArray(events) || events.length > MAX_EVENTS) invalid();
   for (const event of events) {
@@ -173,6 +174,40 @@ function replay(events, mode) {
           startedAt: previous?.startedAt ?? first, completedAt: second === 'pending' ? null : first, outcome: second,
           ...(observed ? { matchedUsersAtMostTwo: third, foreignUser: event[5], hasSessions: event[6] } : {})
         });
+        break;
+      }
+      case 'session_reset_evidence': {
+        const phase = ordinal;
+        const observationOrdinal = TEMP_AUTH_RESET_OBSERVATIONS[phase];
+        const previous = state.sessionResetEvidence.get(phase);
+        const phases = Object.keys(TEMP_AUTH_RESET_OBSERVATIONS);
+        const phaseIndex = phases.indexOf(phase);
+        const auth = state.attempts[observationOrdinal - 1];
+        const [seedKey, sessionKey, digest] = event.slice(4);
+        const prior = state.sessionResetEvidence.get(phases[phaseIndex - 1]);
+        if (event.length !== 7 || state.recovery || !state.liveAdmission || state.bypassEvidence.size ||
+            phaseIndex < 0 || !validTime(first) || !['pending', 'matched', 'unproven'].includes(second) ||
+            state.attempts.length !== observationOrdinal || !state.seeds.has(seedKey) ||
+            (phaseIndex > 0 && (prior?.outcome !== 'matched' || prior.seedKey !== seedKey ||
+              (phaseIndex > 1 && prior.sessionKey !== sessionKey) ||
+              auth?.kind !== 'read' || auth.dispatchedAt == null || first < auth.dispatchedAt)) ||
+            (phaseIndex === 0 ? sessionKey !== null : !/^[a-f0-9]{64}$/.test(sessionKey)) ||
+            (second === 'matched' ? !/^[a-f0-9]{64}$/.test(digest) : digest !== null) ||
+            (previous ? previous.outcome !== 'pending' || second === 'pending' || first < previous.startedAt ||
+              previous.seedKey !== seedKey || previous.sessionKey !== sessionKey : second !== 'pending')) invalid();
+        state.sessionResetEvidence.set(phase, { startedAt: previous?.startedAt ?? first,
+          completedAt: second === 'pending' ? null : first, outcome: second, seedKey, sessionKey, digest });
+        break;
+      }
+      case 'session_reset_rejection': {
+        const observed = state.sessionResetEvidence.get('after_reset');
+        if (event.length !== 5 || state.recovery || ![7, 8].includes(ordinal) ||
+            state.sessionResetRejections.size !== ordinal - 7 || ordinal !== state.attempts.length ||
+            attempt?.kind !== 'read' || attempt.resourceKey !== third || attempt.dispatchedAt == null ||
+            !validTime(first) || first < attempt.dispatchedAt || first < observed?.completedAt ||
+            second !== 403 || observed?.outcome !== 'matched' || observed.sessionKey !== third ||
+            state.attempts[5]?.httpStatus !== 200) invalid();
+        state.sessionResetRejections.set(ordinal, { at: first, status: second, providerCode: 'session_not_found' });
         break;
       }
       case 'reserve':
@@ -462,6 +497,9 @@ function replay(events, mode) {
       case 'terminal': {
         const pending = residuals(state);
         if (event.length !== 1 || pending.storage.length || pending.other.length || pending.volatileInventory ||
+            (state.sessionResetEvidence.size && (state.sessionResetEvidence.get('after_delete')?.outcome !== 'matched' ||
+              state.sessionResetRejections.size !== 2 ||
+              state.attempts.length !== TEMP_AUTH_RESET_OBSERVATIONS.after_delete)) ||
             (state.bypassEvidence.size && (state.bypassEvidence.get('after')?.outcome !== 'identity_absent' ||
               state.attempts.length !== 1 || state.attempts[0].outcome !== 'success'))) invalid();
         state.terminal = true;
@@ -577,6 +615,9 @@ function openJournal(rawOptions, creating) {
           ...(state.liveAdmission ? { liveAdmission: { ...state.liveAdmission } } : {}),
           ...(state.bypassEvidence.size ? { bypassEvidence: [...state.bypassEvidence].map(([phase, entry]) =>
             ({ phase, ...entry })) } : {}),
+          ...(state.sessionResetEvidence.size ? { sessionResetEvidence: [...state.sessionResetEvidence].map(([phase, entry]) =>
+            ({ phase, ...entry })), sessionResetRejections: [...state.sessionResetRejections].map(([ordinal, entry]) =>
+            ({ ordinal, ...entry })) } : {}),
           lastVerifiedStorageAbsenceOrdinal: state.lastVerifiedAbsenceOrdinal || null,
           attempts: state.attempts.map(attempt => ({ ...attempt })),
           seeds: [...state.seeds.values()].map(seed => ({ userId: seed.userId, creationOrdinal: seed.ordinal,
@@ -607,6 +648,14 @@ function openJournal(rawOptions, creating) {
         requireUsable();
         append(['bypass_evidence', phase, time, outcome,
           ...(observation ? [observation.users, observation.foreignUser, observation.sessions] : [])]);
+      },
+      recordSessionResetEvidence(phase, time, outcome, seedKey, sessionKey, digest = null) {
+        requireUsable();
+        append(['session_reset_evidence', phase, time, outcome, seedKey, sessionKey, digest]);
+      },
+      recordSessionResetRejection(ordinal, time, sessionKey) {
+        requireUsable();
+        append(['session_reset_rejection', ordinal, time, 403, sessionKey]);
       },
       reserve(ordinal, category, kind, time, resourceKey = null, operationHash = null) {
         if (state.recovery && !reconciling) throw fail('RECOVERY_RECONCILIATION_REQUIRED');

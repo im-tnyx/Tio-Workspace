@@ -2,15 +2,16 @@ import { registerConditionalStorageFixtureTransport, getConditionalStorageFixtur
 import { admitInventoryEffects, snapshotInventoryEffectData, snapshotDirectInventoryInput } from './inventory-effect-admission.mjs';
 import { validateSessionRevocationEvidence } from './session-revocation-evidence.mjs';
 import { assertTempAuthResponse, TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE,
-  TEMP_AUTH_REFRESH_PURPOSE, parseCanonicalTempAuthRefreshCredential,
-  tempAuthProbesForPurpose, isTempAuthBypassRehearsal, isTempAuthNativeRejection, tempAuthBypassRehearsalPlan,
+  TEMP_AUTH_REFRESH_PURPOSE, TEMP_AUTH_SESSION_RESET_PURPOSE, assertTempAuthResetRejection,
+  parseCanonicalTempAuthRefreshCredential,
+  tempAuthProbesForPurpose, tempAuthRequestPlan, isTempAuthBypassRehearsal, isTempAuthNativeRejection, tempAuthBypassRehearsalPlan,
   TEMP_AUTH_OTP_REHEARSAL, TEMP_AUTH_SIGNUP_REHEARSAL, TEMP_AUTH_RECOVERY_REHEARSAL,
   assertTempAuthBypassRejection, assertTempAuthBypassIdentityEvidence,
   assertTempAuthRecoveryHookEvidence } from './temp-auth-pilot-contract.mjs';
 import { assertTempAuthBypassFixtureRequest, assertTempAuthDispatchDeadline, createTempAuthDispatchSequence,
   dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest, readTempAuthHostedResponse } from './temp-auth-hosted-transport.mjs';
 import { consumeTempAuthLiveDispatch, inspectTempAuthLiveRun, issueTempAuthLiveDispatch,
-  observeTempAuthBypassIdentity } from './temp-auth-live-admission.mjs';
+  observeTempAuthBypassIdentity, observeTempAuthResetIdentity } from './temp-auth-live-admission.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 // Hosted Probe Runner Specification & Harness for Task 06I-B1-H0-R2
 // Prepares the opt-in, fail-closed hosted test runner for future authorized testing.
@@ -2338,25 +2339,29 @@ export async function runTempAuthLivePilot(live) {
   const inventory = new TestRunInventory(journal.runId);
   const plan = reserveRunCreatedSeed({ inventory, projectRef });
   const seed = SEED_PLANS.get(plan);
+  const reset = purpose === TEMP_AUTH_SESSION_RESET_PURPOSE;
+  if (reset) seed.resetPassword = crypto.randomBytes(24).toString('base64url') + 'aA1!';
   const scope = Object.freeze(Object.create(null));
   TEMP_AUTH_FIXTURE_SCOPE.set(scope, { seed, purpose, expiresAt, monotonicExpiresAt, live, fixtureFault,
     admitDispatch: createTempAuthDispatchSequence(plan.userId, expiresAt, monotonicExpiresAt, purpose) });
   const fixture = fixtureFault === null ? { requestBudgetMode: 'standard' } : createTempAuthPilotFixture(seed, fixtureFault, purpose);
   const transport = createDeterministicFixtureTransport(fixture, scope);
   TEMP_AUTH_LIVE_TRANSPORTS.set(transport, live);
-  return TEMP_AUTH_LIVE_CONTEXT.run(live, async () => {
+  try { return await TEMP_AUTH_LIVE_CONTEXT.run(live, async () => {
     // The shared proof engine uses placeholders. Only the native adapter
     // receives the opaque credentials from the masked lease.
     const keys = { anonKey: createMockProjectKey(projectRef, 'anon'), serviceRoleKey: createMockProjectKey(projectRef, 'service_role') };
     const adminClient = createHostedAdminClient({ projectRef, runId: journal.runId, fetchFn: transport, ...keys });
+    if (reset) await observeTempAuthResetIdentity(live, 'before_create', seed, null);
     await provisionRunCreatedSeed({ plan, inventory, adminClient });
     const outcome = await runOfflineProbeSimulation({ projectRef, runId: journal.runId, inventory, adminClient,
       offlineDispatcher: createRunCreatedSeedDispatcher({ inventory, fetchFn: transport, ...keys }),
       testEmail: plan.email, selectedProbeIds: [...tempAuthProbesForPurpose(purpose)],
       timing: { mode: 'standard' }, probeTimeoutMs: 30_000 });
-    return outcome.status === 'COMPLETED' && journal.report().consumed ===
-      (purpose === TEMP_AUTH_REFRESH_PURPOSE ? 9 : 8);
-  });
+    return outcome.status === 'COMPLETED' && journal.report().consumed === tempAuthRequestPlan(seed.userId, purpose).length;
+  }); } finally {
+    if (reset) seed.resetPassword = null;
+  }
 }
 
 export function createTempAuthPilotFixtureTransport(rawOptions) {
@@ -2412,12 +2417,14 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
 
   const calls = [];
 
-  async function observePilotResponse(method, url, response) {
+  async function observePilotResponse(method, url, response, ordinal, signal) {
     const passwordExchange = url === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=password';
     const refreshExchange = url === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=refresh_token';
     const tokenExchange = passwordExchange || refreshExchange;
     const identityAbsence = method === 'GET' && response.status === 404 && url.startsWith(TEMP_AUTH_ORIGIN + '/auth/v1/admin/users/');
-    const envelope = identityAbsence || (tokenExchange && response.status === 200)
+    const reset = pilot.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE;
+    const envelope = identityAbsence || (tokenExchange && response.status === 200) ||
+      (reset && [5, 6, 7, 8].includes(ordinal))
       ? await parseResponseEnvelope(response) : response;
     const body = snapshotJwtRecord(envelope.body);
     assertTempAuthResponse(method, url, { status: response.status, ok: response.ok, body });
@@ -2437,6 +2444,10 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
           claims.exp > claims.iat && claims.exp - claims.iat <= 300 &&
           body?.user?.id === pilot.seed.userId &&
           refreshInfo && credentialSessionMatches &&
+          (!reset || (claims.iat * 1000 <= Date.now() && Date.now() < claims.exp * 1000 &&
+            (claims.amr_authenticated === true || claims.amr_authenticated === 'true') &&
+            Array.isArray(claims.amr) && claims.amr.length > 0 &&
+            claims.amr.every(entry => entry === 'password' || entry?.method === 'password'))) &&
           (passwordExchange || (pilotSession && claims.session_id === pilotSession.id &&
             body.refresh_token !== pilotSession.refreshToken && rotationAdvances &&
             (claims.amr_authenticated === true || claims.amr_authenticated === 'true') &&
@@ -2444,9 +2455,35 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
       if (!proven) throw new Error(passwordExchange
         ? 'TEMP_AUTH_PASSWORD_RESPONSE_UNPROVEN' : 'TEMP_AUTH_REFRESH_RESPONSE_UNPROVEN');
       if (proven) {
-        pilotSession = { id: claims.session_id, tokenDigest: crypto.createHash('sha256').update(token).digest('hex'),
-          refreshToken: body.refresh_token, refreshInfo };
+        pilotSession = Object.freeze({ id: claims.session_id,
+          tokenDigest: crypto.createHash('sha256').update(token).digest('hex'),
+          expiresAt: claims.exp * 1000, monotonicExpiresAt: performance.now() + (claims.exp * 1000 - Date.now()),
+          refreshToken: body.refresh_token, refreshInfo });
       }
+    }
+    if (reset && ordinal === 5) {
+      if (response.status !== 200 || body?.id !== pilot.seed.userId || body?.email !== pilot.seed.email) {
+        throw new Error('TEMP_AUTH_RESET_BASELINE_UNPROVEN');
+      }
+      await observeTempAuthResetIdentity(pilot.live, 'before_reset', pilot.seed, pilotSession, signal);
+    }
+    if (reset && ordinal === 6 && (response.status !== 200 || body?.id !== pilot.seed.userId ||
+        body?.email !== pilot.seed.email || Object.hasOwn(body, 'user') || Object.hasOwn(body, 'access_token') ||
+        Object.hasOwn(body, 'refresh_token'))) throw new Error('TEMP_AUTH_PASSWORD_UPDATE_UNPROVEN');
+    if (reset && [7, 8].includes(ordinal)) {
+      if (!pilotSession || Date.now() >= pilotSession.expiresAt ||
+          performance.now() >= pilotSession.monotonicExpiresAt || isTrustedSignalAborted(signal)) {
+        throw new Error('TEMP_AUTH_RESET_SESSION_EXPIRED_OR_CANCELLED');
+      }
+      const rejection = assertTempAuthResetRejection(response.status, body);
+      if (ordinal === 7) await observeTempAuthResetIdentity(pilot.live, 'after_reset', pilot.seed, pilotSession, signal);
+      const key = crypto.createHash('sha256').update('auth:session:' + pilotSession.id).digest('hex');
+      journalForRun(pilot.seed.plan.runId).recordSessionResetRejection(ordinal, Date.now(), key);
+      return Object.freeze({ status: response.status, ok: false, json: async () => rejection });
+    }
+    if (reset && ordinal === 10) {
+      if (response.status !== 404) throw new Error('TEMP_AUTH_USER_ABSENCE_UNPROVEN');
+      await observeTempAuthResetIdentity(pilot.live, 'after_delete', pilot.seed, pilotSession, signal);
     }
     return response;
   }
@@ -2582,7 +2619,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
           const authority = issueTempAuthLiveDispatch(pilot.live, ordinal, pilot.seed, method, urlStr,
             ownSchemaMeta(opts, 'body', null), pilotBearer, signal);
           if (pilot.fixtureFault === null) {
-            return observePilotResponse(method, urlStr, await dispatchTempAuthHostedRequest({ authority }));
+            return observePilotResponse(method, urlStr, await dispatchTempAuthHostedRequest({ authority }), ordinal, signal);
           }
           consumeTempAuthLiveDispatch(authority, 'inert');
         }
@@ -2693,7 +2730,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
         recordCreation(readObservedStorageCreation(transport, runId, ordinal));
       }
       let response = buildDeterministicResponse(selected);
-      if (pilot) await observePilotResponse(method, urlStr, response);
+      if (pilot) response = await observePilotResponse(method, urlStr, response, ordinal, signal);
       if (uploadIdentity) publishConditionalEvidence(response, transport, 'conditionalUploadIdentity', uploadIdentity);
       // A declarative absent route cannot override authoritative current provider state.
       // Re-read after awaits so a replacement during DELETE/GET delay is preserved.
@@ -11117,7 +11154,8 @@ export function createHostedDispatcher(rawOptions = {}, seedCapability = null) {
         }
 
         const origPassword = ctx?.originalSeedPassword || ctx?.testPassword || options.testPassword || DEFAULT_TEST_PASSWORD;
-        const newPassword = 'TioNewPassword#2026!';
+        const seed = inv && privateSeed(inv, String(userId));
+        const newPassword = seed?.resetPassword ?? 'TioNewPassword#2026!';
 
         // Ensure seed user is tracked in referencedUsers so it is preserved and never deleted (R3-09, R9-01)
         if (inv && !inv.isUserTracked(userId)) {
