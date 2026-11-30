@@ -80,7 +80,7 @@ Automatic retries are not proposed. Failed mutating probe/cleanup attempts remai
 
 The IDs, dependencies and historical H5 request costs come from `HOSTED_PROBE_SPECIFICATIONS` and `createHostedDispatcher()` in the [runner](hosted-probe-runner.mjs). Incremental Auth costs exclude lifecycle and independent Management observations. `I` = implemented and offline-tested; `P` = provider prerequisites missing; `L` = Layer A only or unsupported as a direct hosted probe.
 
-The protected PR #58 baseline records **3/18**. This closeout proposes **5/18** on merge by adding the independently accepted BYPASS-01 and BYPASS-02 TEMP results. The existing HOOK-01, HOOK-02 and SESSION-01 hosted passes remain in the count. All other rows lack a hosted PASS. See [run accounting and evidence digests](../../.ai/tasks/auth/local-20261128-task06i-b1-h6-c1-gate3a-launcher.md#combined-bypass-hosted-evidence-closeout).
+Protected `main` records **5/18** after the PR #59 closeout of the independently accepted BYPASS-01 and BYPASS-02 TEMP results. The count includes HOOK-01, HOOK-02 and SESSION-01. See [run accounting and evidence digests](../../.ai/tasks/auth/local-20261128-task06i-b1-h6-c1-gate3a-launcher.md#combined-bypass-hosted-evidence-closeout).
 
 | Existing ID | Offline status / seed | Provider prerequisites | Incremental cost | Hosted PASS evidence / cleanup / blocker |
 |---|---|---|---:|---|
@@ -103,7 +103,7 @@ The protected PR #58 baseline records **3/18**. This closeout proposes **5/18** 
 | SESSION-05 | I; revoked same owner + verified Storage | Private bucket/object ownership, exact run path, unexpired JWT | 1 | Actual Storage consumer response after revocation; preserve conditional cleanup. Combined B terminal path not validated; read classification must not resolve unrelated Storage |
 | SESSION-06 | P; revoked same seed/session | Deployed auth-user Edge Function + provider rejection semantics | 0 admitted now; direct fixture path1 | Edge Function precise session rejection, not generic401/403; deployment and evidence absent |
 
-The next proposed implementation scope is **SESSION-02/03**, covering controlled password reset and correlated session revocation. It requires separate owner authorization. Immediate access-token invalidation and atomic conditional deletion remain **UNVERIFIED**. Further LIVE execution remains **BLOCKED** and Production Real Auth remains **STRICT NO-GO**. The H5 proposal below records the historical 15-request Storage/Auth subset.
+The [SESSION-02/03 offline request contract](../../.ai/tasks/auth/local-20261128-task06i-b1-h6-c1-gate3a-launcher.md#session-0203-offline-request-contract) covers controlled Admin password reset and correlated Auth endpoint rejection. The hosted count stays **5/18**. The future target is **7/18** after separately authorized execution and independent evidence acceptance. Immediate access-token invalidation and atomic conditional deletion remain **UNVERIFIED**. Further LIVE execution remains **BLOCKED** and Production Real Auth remains **STRICT NO-GO**. The H5 proposal below records the historical 15-request Storage/Auth subset.
 
 ## TEMP prerequisite checklist
 

@@ -12,7 +12,8 @@ import {
   createOfflineRecoveryJournal, recoveryOptions, reopenOfflineRecoveryJournal
 } from './offline-recovery-journal.mjs';
 import { TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
-  TEMP_AUTH_PROBES, TEMP_AUTH_PROJECT, tempAuthProbesForPurpose, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
+  TEMP_AUTH_PROBES, TEMP_AUTH_PROJECT, TEMP_AUTH_SESSION_RESET_PURPOSE,
+  tempAuthProbesForPurpose, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { verifyTempAuthOperatorInput } from './temp-auth-operator-credentials.mjs';
 import { launchTempAuthLiveRun } from './temp-auth-live-admission.mjs';
 
@@ -40,6 +41,9 @@ const FAULTS = new Set(['none', 'preexisting', 'generic-404', 'unreadable-404', 
   'refresh-initial-foreign-session', 'refresh-replacement-foreign-session', 'refresh-same-counter',
   'refresh-different-bytes-same-counter', 'refresh-decreasing-counter', 'refresh-large-counter-advance',
   'refresh-large-counter-stale', 'refresh-modern-to-legacy']);
+const SESSION_RESET_FIXTURE_FAULTS = new Set([
+  'reset-lost', 'reset-wrong-id', 'reset-generic-rejection', 'reset-session-accepted', 'reset-surviving-session'
+]);
 
 export function readTempAuthRuntimeIdentity() {
   const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -111,7 +115,9 @@ function syntheticModernRefreshCredential(counter, sessionId = 'aaaaaaaa-aaaa-4a
 }
 
 export function createTempAuthPilotFixture(seed, fault, purpose = TEMP_AUTH_ORIGINAL_PURPOSE) {
-  if (!FAULTS.has(fault)) throw new Error('TEMP_AUTH_INVALID_FIXTURE_FAULT');
+  if (!FAULTS.has(fault) && !(purpose === TEMP_AUTH_SESSION_RESET_PURPOSE && SESSION_RESET_FIXTURE_FAULTS.has(fault))) {
+    throw new Error('TEMP_AUTH_INVALID_FIXTURE_FAULT');
+  }
   tempAuthProbesForPurpose(purpose);
   const now = Math.floor(Date.now() / 1000);
   const wrongUser = 'cccccccc-cccc-4ccc-accc-cccccccccccc';
@@ -160,6 +166,9 @@ export function createTempAuthPilotFixture(seed, fault, purpose = TEMP_AUTH_ORIG
                 fault === 'refresh-different-bytes-same-counter' ? 0x7e : null);
   const plan = tempAuthRequestPlan(seed.userId, purpose);
   const route = (index, spec) => ({ method: plan[index].method, urlEquals: plan[index].url, ...spec });
+  const reset = purpose === TEMP_AUTH_SESSION_RESET_PURPOSE;
+  const rejectedSession = { status: 403, json: { code: 403, error_code: 'session_not_found',
+    msg: 'Session from session_id claim in JWT does not exist' } };
   return {
     requestBudgetMode: 'standard',
     initialState: { created: false, deleted: false },
@@ -179,9 +188,15 @@ export function createTempAuthPilotFixture(seed, fault, purpose = TEMP_AUTH_ORIG
           : { status: 200, json: { access_token: refreshedToken,
               ...(fault === 'refresh-missing' ? {} : { refresh_token: replacementRefresh }),
               user: { ...okUser, id: fault === 'refresh-wrong-id' ? wrongUser : seed.userId } } })] : []),
-      route(plan.length - 4, { status: 200, json: okUser,
+      route(purpose === TEMP_AUTH_REFRESH_PURPOSE ? 5 : 4, { status: 200, json: okUser, times: 1,
         ...(fault === 'unreadable-baseline' ? { omitBodyInterface: true } : {}) }),
-      route(plan.length - 3, { status: fault.startsWith('logout-') ? Number(fault.slice(7)) : 204 }),
+      ...(reset ? [
+        route(5, fault === 'reset-lost' ? { throwError: 'SYNTHETIC_INDETERMINATE_RESET' } :
+          { status: 200, json: fault === 'reset-wrong-id' ? { ...okUser, id: wrongUser } : okUser }),
+        route(6, { ...(fault === 'reset-generic-rejection' ? { status: 403, json: { code: 'bad_jwt' } } :
+          rejectedSession), times: 1 }),
+        route(7, fault === 'reset-session-accepted' ? { status: 200, json: okUser } : rejectedSession)
+      ] : [route(plan.length - 3, { status: fault.startsWith('logout-') ? Number(fault.slice(7)) : 204 })]),
       route(plan.length - 2, { setsState: { deleted: true }, status: 200, json: {} }),
       route(plan.length - 1, { whenState: { deleted: true }, ...missing,
         ...(fault === 'unreadable-final-404' ? { omitBodyInterface: true } : {}) })
@@ -321,7 +336,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     } else if (args.length === 2 && args[0] === '--live') {
       const result = await launchTempAuthLiveRun(args[1]);
       console.log(JSON.stringify(result));
-      if (!['TEMP_AUTH_PILOT_PASS', 'TEMP_AUTH_REFRESH_PILOT_PASS', 'TEMP_AUTH_NATIVE_REJECTION_PASS'].includes(result.status)) {
+      if (!['TEMP_AUTH_PILOT_PASS', 'TEMP_AUTH_REFRESH_PILOT_PASS', 'TEMP_AUTH_NATIVE_REJECTION_PASS',
+        'TEMP_AUTH_SESSION_RESET_PILOT_PASS'].includes(result.status)) {
         process.exitCode = 1;
       }
     } else {

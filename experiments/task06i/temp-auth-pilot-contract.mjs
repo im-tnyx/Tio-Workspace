@@ -7,6 +7,8 @@ export const TEMP_AUTH_PROBES = Object.freeze(['HOOK-01', 'SESSION-01']);
 export const TEMP_AUTH_REFRESH_PURPOSE = 'TEMP_AUTH_HOOK_02_REFRESH_01';
 export const TEMP_AUTH_ORIGINAL_PURPOSE = 'TEMP_AUTH_HOOK_01_SESSION_01';
 export const TEMP_AUTH_REFRESH_PROBES = Object.freeze(['HOOK-01', 'HOOK-02', 'SESSION-01']);
+export const TEMP_AUTH_SESSION_RESET_PURPOSE = 'TEMP_AUTH_SESSION_02_03_ADMIN_RESET';
+const resetProbes = Object.freeze([...TEMP_AUTH_PROBES, 'SESSION-02', 'SESSION-03']);
 
 // Supabase Auth 0725a1d90cd9fbbb2a26f3baf18afd400a436f66 accepts 12-byte
 // legacy tokens or a version-0 base64url token with UUID, uvarint counter,
@@ -46,6 +48,7 @@ export function isCanonicalTempAuthRefreshCredential(value) {
 export function tempAuthProbesForPurpose(purpose) {
   if (purpose === TEMP_AUTH_ORIGINAL_PURPOSE) return TEMP_AUTH_PROBES;
   if (purpose === TEMP_AUTH_REFRESH_PURPOSE) return TEMP_AUTH_REFRESH_PROBES;
+  if (purpose === TEMP_AUTH_SESSION_RESET_PURPOSE) return resetProbes;
   throw new Error('TEMP_AUTH_PURPOSE_NOT_ALLOWED');
 }
 
@@ -127,8 +130,12 @@ export function prepareTempAuthBypassIdentityQuery(scope) {
 
 export function classifyTempAuthBypassIdentity(bytes, scope, startedAt, receivedAt) {
   const rows = parseTempAuthResponseJson(bytes);
-  const keys = ['projectRef', 'purpose', 'runId', 'phase', 'email', 'userId', 'nonce'];
   const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  return classifyIdentityRow(row, scope, startedAt, receivedAt);
+}
+
+function classifyIdentityRow(row, scope, startedAt, receivedAt) {
+  const keys = ['projectRef', 'purpose', 'runId', 'phase', 'email', 'userId', 'nonce'];
   if (!row || Object.getPrototypeOf(row) !== Object.prototype || Object.keys(row).length !== 12 ||
       keys.some(key => row[key] !== scope[key]) || row.authoritative !== true ||
       !Number.isSafeInteger(startedAt) || !Number.isSafeInteger(receivedAt) ||
@@ -139,6 +146,47 @@ export function classifyTempAuthBypassIdentity(bytes, scope, startedAt, received
     throw new Error('TEMP_AUTH_BYPASS_IDENTITY_UNPROVEN');
   }
   return Object.freeze({ users: row.users, foreignUser: row.foreignUser, sessions: row.sessions });
+}
+
+export const TEMP_AUTH_RESET_OBSERVATIONS = Object.freeze({
+  before_create: 0, before_reset: 5, after_reset: 7, after_delete: 10
+});
+const sessionIdentityQuery = identityQuery + `,
+  $8::text AS "sessionId",
+  EXISTS (SELECT FROM matched WHERE id = $6::uuid AND email_match) AS "exactUser",
+  EXISTS (SELECT FROM auth.sessions WHERE id = $8::uuid AND user_id = $6::uuid) AS "exactSession",
+  EXISTS (SELECT FROM auth.sessions WHERE (user_id = $6::uuid OR user_id IN (SELECT id FROM matched))
+    AND ($8::uuid IS NULL OR id <> $8::uuid)) AS "otherSession"`;
+
+export function prepareTempAuthResetIdentityQuery(scope) {
+  const { projectRef, purpose, runId, phase, email, userId, nonce, sessionId } = scope;
+  if (projectRef !== TEMP_AUTH_PROJECT || purpose !== TEMP_AUTH_SESSION_RESET_PURPOSE ||
+      !Object.hasOwn(TEMP_AUTH_RESET_OBSERVATIONS, phase) ||
+      typeof runId !== 'string' || !runId.startsWith('h4-') || !uuid.test(runId.slice(3)) ||
+      typeof userId !== 'string' || !uuid.test(userId) ||
+      email !== 'tio-test-h5-' + userId + '@proof.invalid' || typeof nonce !== 'string' || !uuid.test(nonce) ||
+      (phase === 'before_create' ? sessionId !== null : typeof sessionId !== 'string' || !uuid.test(sessionId))) {
+    throw new Error('TEMP_AUTH_RESET_EVIDENCE_SCOPE');
+  }
+  return JSON.stringify({
+    query: sessionIdentityQuery, parameters: [projectRef, purpose, runId, phase, email, userId, nonce, sessionId]
+  });
+}
+
+export function classifyTempAuthResetIdentity(bytes, scope, startedAt, receivedAt) {
+  const rows = parseTempAuthResponseJson(bytes);
+  if (!Array.isArray(rows) || rows.length !== 1 || !rows[0] || Object.getPrototypeOf(rows[0]) !== Object.prototype) {
+    throw new Error('TEMP_AUTH_RESET_IDENTITY_UNPROVEN');
+  }
+  const { sessionId, exactUser, exactSession, otherSession, ...row } = rows[0];
+  const base = classifyIdentityRow(row, scope, startedAt, receivedAt);
+  const expectUser = scope.phase === 'before_reset' || scope.phase === 'after_reset';
+  const expectSession = scope.phase === 'before_reset';
+  if (sessionId !== scope.sessionId || exactUser !== expectUser || exactSession !== expectSession || otherSession !== false ||
+      base.users !== Number(expectUser) || base.foreignUser || base.sessions !== expectSession) {
+    throw new Error('TEMP_AUTH_RESET_IDENTITY_UNPROVEN');
+  }
+  return Object.freeze({ users: base.users, exactSession, otherSession, observedAt: row.observedAt });
 }
 
 export function assertTempAuthBypassRejection(purpose, status, bytes) {
@@ -187,6 +235,7 @@ export function tempAuthRequestPlan(seedUserId, purpose = TEMP_AUTH_ORIGINAL_PUR
   const adminUsers = '/auth/v1/admin/users';
   const exactUser = `${adminUsers}/${seedUserId}`;
   const refresh = purpose === TEMP_AUTH_REFRESH_PURPOSE;
+  const reset = purpose === TEMP_AUTH_SESSION_RESET_PURPOSE;
   return Object.freeze([
     ['GET', exactUser],
     ['POST', adminUsers],
@@ -194,10 +243,27 @@ export function tempAuthRequestPlan(seedUserId, purpose = TEMP_AUTH_ORIGINAL_PUR
     ['POST', '/auth/v1/token?grant_type=password'],
     ...(refresh ? [['POST', '/auth/v1/token?grant_type=refresh_token']] : []),
     ['GET', '/auth/v1/user'],
-    ['POST', '/auth/v1/logout?scope=local'],
+    ...(reset
+      ? [['PUT', exactUser], ['GET', '/auth/v1/user'], ['GET', '/auth/v1/user']]
+      : [['POST', '/auth/v1/logout?scope=local']]),
     ['DELETE', exactUser],
     ['GET', exactUser]
   ].map(([method, path]) => Object.freeze({ method, url: TEMP_AUTH_ORIGIN + path })));
+}
+
+export function assertTempAuthResetRejection(status, body) {
+  if (status !== 403 || !body || ![Object.prototype, null].includes(Object.getPrototypeOf(body)) ||
+      Object.keys(body).some(key => !['code', 'error_code', 'msg', 'message'].includes(key))) {
+    throw new Error('TEMP_AUTH_RESET_REVOCATION_UNPROVEN');
+  }
+  const codes = [body.error_code, body.code === status ? undefined : body.code]
+    .filter(value => value !== undefined);
+  const messages = [body.msg, body.message].filter(value => value !== undefined);
+  if (!codes.length || codes.some(code => code !== 'session_not_found') ||
+      !messages.length || messages.some(message => message !== 'Session from session_id claim in JWT does not exist')) {
+    throw new Error('TEMP_AUTH_RESET_REVOCATION_UNPROVEN');
+  }
+  return Object.freeze({ error_code: 'session_not_found', msg: messages[0] });
 }
 
 export function assertTempAuthRequest(plan, method, url) {

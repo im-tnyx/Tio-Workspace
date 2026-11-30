@@ -8,6 +8,7 @@ import { createOfflineRecoveryJournal, recoveryOptions, requireOfflineRecoveryJo
 import { runTempAuthBypassRehearsal, runTempAuthLivePilot, runTempAuthNativeRejection } from './hosted-probe-runner.mjs';
 import { readTempAuthRuntimeIdentity } from './temp-auth-launcher.mjs';
 import { TEMP_AUTH_PROJECT, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE,
+  TEMP_AUTH_SESSION_RESET_PURPOSE, TEMP_AUTH_RESET_OBSERVATIONS, classifyTempAuthResetIdentity,
   classifyTempAuthBypassIdentity, isTempAuthBypassRehearsal, isTempAuthNativeRejection,
   tempAuthBypassRehearsalPlan, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
@@ -117,7 +118,7 @@ function verifyAuthorization(raw, rawTrust, observed, now, allowInertBypass) {
   const expiresAt = utc(s.expiresAt);
   const observedAt = utc(s.preflightAt);
   if (s.projectRef !== TEMP_AUTH_PROJECT ||
-      !(independentEvidence ? isTempAuthNativeRejection(s.purpose) :
+      !(independentEvidence ? isTempAuthNativeRejection(s.purpose) || s.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE :
         [TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_REFRESH_PURPOSE].includes(s.purpose) ||
         (allowInertBypass && isTempAuthBypassRehearsal(s.purpose))) ||
       !runIdPattern.test(s.runId) || !/^[A-Za-z0-9_.-]{1,80}$/.test(s.operator) ||
@@ -210,13 +211,13 @@ export function inspectTempAuthLiveRun(capability) {
     fixtureFault: run.fixtureFault });
 }
 
-function checkDispatch(run, ordinal, seed, method, url) {
+function checkDispatch(run, ordinal, seed, method, url, bearer) {
   assertFresh(run);
   const journal = requireOfflineRecoveryJournal(run.journal);
   const state = journal.state;
   const attempt = state.attempts[ordinal - 1];
   const admission = state.liveAdmission;
-  if (run.independentEvidence) {
+  if (isTempAuthNativeRejection(run.purpose) && run.independentEvidence) {
     const { userId, email } = rejectionIdentity(run);
     const [route] = tempAuthBypassRehearsalPlan(run.purpose, seed);
     if (ordinal !== 1 || seed.userId !== userId || seed.email !== email ||
@@ -236,7 +237,10 @@ function checkDispatch(run, ordinal, seed, method, url) {
   const route = plan[ordinal - 1];
   const key = hash('auth:user:' + seed.userId);
   const ownedSeed = state.seeds.get(key);
-  const kind = (run.purpose === TEMP_AUTH_REFRESH_PURPOSE
+  const reset = run.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE;
+  const kind = (reset
+    ? ['read', 'seed_create', 'read', 'auth_effect', 'read', 'auth_effect', 'read', 'read', 'auth_delete', 'read']
+    : run.purpose === TEMP_AUTH_REFRESH_PURPOSE
     ? ['read', 'seed_create', 'read', 'auth_effect', 'auth_effect', 'read', 'auth_effect', 'auth_delete', 'read']
     : ['read', 'seed_create', 'read', 'auth_effect', 'read', 'auth_effect', 'auth_delete', 'read'])[ordinal - 1];
   if (admission?.operator !== run.operator || admission.authorizationDigest !== run.authorizationDigest ||
@@ -246,6 +250,78 @@ function checkDispatch(run, ordinal, seed, method, url) {
       attempt?.kind !== kind || attempt.dispatchedAt === null || attempt.outcome !== 'pending' ||
       ((ordinal === 2 || ordinal === plan.length - 1) && (attempt.resourceKey !== key ||
         attempt.operationHash !== seed.operationHash))) throw fail('DISPATCH_SCOPE');
+  if (reset && (
+      state.sessionResetEvidence.get('before_create')?.seedKey !== key ||
+      state.sessionResetEvidence.get('before_create')?.outcome !== 'matched' ||
+      (ordinal <= 2 && performance.now() >= run.beforeCreateExpiry) ||
+      (ordinal >= 4 && !ownedSeed.verified) ||
+      (ordinal >= 6 && state.sessionResetEvidence.get('before_reset')?.outcome !== 'matched') ||
+      (ordinal === 6 && (attempt.resourceKey !== key || performance.now() >= run.beforeResetExpiry ||
+        !resetSessionIsCurrent(run.resetSession) || state.attempts[4]?.httpStatus !== 200)) ||
+      ([7, 8].includes(ordinal) && (!resetSessionIsCurrent(run.resetSession) ||
+        typeof bearer !== 'string' || hash(bearer) !== run.resetSession.tokenDigest || state.attempts[5]?.httpStatus !== 200)) ||
+      (ordinal >= 8 && (!state.sessionResetRejections.has(7) || state.attempts[6]?.httpStatus !== 403)) ||
+      (ordinal >= 9 && (!state.sessionResetRejections.has(8) || state.attempts[7]?.httpStatus !== 403)))) {
+    throw fail('RESET_DISPATCH_SCOPE');
+  }
+}
+
+function resetSessionIsCurrent(session) {
+  return session && Date.now() < session.expiresAt && performance.now() < session.monotonicExpiresAt;
+}
+
+export async function observeTempAuthResetIdentity(capability, phase, seed, session, signal) {
+  const run = liveRuns.get(capability);
+  if (run?.purpose !== TEMP_AUTH_SESSION_RESET_PURPOSE || !Object.hasOwn(TEMP_AUTH_RESET_OBSERVATIONS, phase)) {
+    throw fail('BLOCKED');
+  }
+  const journal = requireOfflineRecoveryJournal(run.journal);
+  const seedKey = hash('auth:user:' + seed.userId);
+  const owned = journal.state.seeds.get(seedKey);
+  if (!owned || owned.operation !== seed.operationHash ||
+      (phase !== 'before_create' && (!owned.verified || !session ||
+        (run.resetSession && session !== run.resetSession)))) throw fail('RESET_EVIDENCE_SCOPE');
+  const sessionKey = session ? hash('auth:session:' + session.id) : null;
+  const check = () => {
+    if (liveRuns.get(capability) !== run) throw fail('BLOCKED');
+    assertRunRequestNotAborted(signal);
+    assertFresh(run);
+    assertRunRequestNotAborted(signal);
+  };
+  check();
+  const scope = Object.freeze({ projectRef: TEMP_AUTH_PROJECT, purpose: run.purpose, runId: run.runId,
+    email: seed.email, userId: seed.userId, phase, nonce: randomUUID(), sessionId: session?.id ?? null });
+  const startedAt = Date.now();
+  const startedMonotonic = performance.now();
+  journal.recordSessionResetEvidence(phase, startedAt, 'pending', seedKey, sessionKey);
+  let digest = null;
+  try {
+    const result = run.fixtureFault === null
+      ? await readAuthenticatedTempAuthBypassIdentity(evidenceReceipts.issue({ run, scope, startedAt, signal, check }))
+      : observeFixtureResetIdentity(scope, startedAt, run.fixtureFault);
+    check();
+    if (performance.now() - startedMonotonic >= identityFreshnessMs ||
+        (session && phase !== 'after_delete' && !resetSessionIsCurrent(session))) throw fail('EVIDENCE_DEADLINE');
+    digest = hash(JSON.stringify([scope, startedAt, result]));
+    if (phase === 'before_create') run.beforeCreateExpiry = startedMonotonic + identityFreshnessMs;
+    if (phase === 'before_reset') {
+      run.beforeResetExpiry = startedMonotonic + identityFreshnessMs;
+      run.resetSession = session;
+    }
+  } finally {
+    journal.recordSessionResetEvidence(phase, Date.now(), digest ? 'matched' : 'unproven', seedKey, sessionKey, digest);
+  }
+}
+
+function observeFixtureResetIdentity(scope, startedAt, fault) {
+  const exactUser = ['before_reset', 'after_reset'].includes(scope.phase);
+  const exactSession = scope.phase === 'before_reset';
+  const otherSession = scope.phase === 'after_reset' && fault === 'reset-surviving-session';
+  const row = { ...scope, authoritative: true, observedAt: startedAt, users: Number(exactUser), exactUser,
+    foreignUser: false, sessions: exactSession || otherSession, exactSession, otherSession };
+  const bytes = Buffer.from(JSON.stringify([row]));
+  try { return classifyTempAuthResetIdentity(bytes, scope, startedAt, Date.now()); }
+  finally { bytes.fill(0); }
 }
 
 function rejectionIdentity(run) {
@@ -317,7 +393,7 @@ export function issueTempAuthLiveDispatch(capability, ordinal, seed, method, url
   const run = liveRuns.get(capability);
   if (!run || run.lastOrdinal + 1 !== ordinal) throw fail('BLOCKED');
   assertRunRequestNotAborted(signal);
-  checkDispatch(run, ordinal, seed, method, url);
+  checkDispatch(run, ordinal, seed, method, url, sessionBearer);
   run.lastOrdinal = ordinal;
   return dispatchReceipts.issue({ capability, ordinal, seed, method, url, body,
     purpose: run.purpose, sessionBearer, signal });
@@ -331,7 +407,7 @@ export function consumeTempAuthLiveDispatch(receipt, mode = 'https') {
   function assertReceiptCurrent() {
     if (liveRuns.get(entry.capability) !== run || entry.ordinal !== run.lastOrdinal) throw fail('BLOCKED');
     assertRunRequestNotAborted(entry.signal);
-    checkDispatch(run, entry.ordinal, entry.seed, entry.method, entry.url);
+    checkDispatch(run, entry.ordinal, entry.seed, entry.method, entry.url, entry.sessionBearer);
     assertRunRequestNotAborted(entry.signal);
   }
   assertReceiptCurrent();
@@ -359,7 +435,7 @@ async function executeAdmittedRun(raw, trust, options) {
     const passed = inputBudget > 0 && await withTempAuthOperatorKeys(verified.bindings, async keyLease => {
       assertFresh(state);
       liveRuns.set(capability, Object.assign(state, { journal, keyLease }));
-      if (state.independentEvidence) return runTempAuthNativeRejection(capability);
+      if (state.independentEvidence && isTempAuthNativeRejection(state.purpose)) return runTempAuthNativeRejection(capability);
       return isTempAuthBypassRehearsal(state.purpose)
         ? runTempAuthBypassRehearsal(capability)
         : runTempAuthLivePilot(capability);
@@ -369,15 +445,18 @@ async function executeAdmittedRun(raw, trust, options) {
     const clean = passed && report?.status === 'CLEANUP_VERIFIED_SUCCESS';
     return { runId: verified.runId, recoveryOperator: verified.operator,
       status: clean ? (state.fixtureFault === null
-        ? (state.independentEvidence ? 'TEMP_AUTH_NATIVE_REJECTION_PASS' :
+        ? (state.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE ? 'TEMP_AUTH_SESSION_RESET_PILOT_PASS' :
+          state.independentEvidence ? 'TEMP_AUTH_NATIVE_REJECTION_PASS' :
           state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'TEMP_AUTH_REFRESH_PILOT_PASS' : 'TEMP_AUTH_PILOT_PASS')
-        : (isTempAuthBypassRehearsal(state.purpose) ? 'OFFLINE_BYPASS_PASS' :
+        : (state.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE ? 'OFFLINE_SESSION_RESET_PASS' :
+          isTempAuthBypassRehearsal(state.purpose) ? 'OFFLINE_BYPASS_PASS' :
           state.purpose === TEMP_AUTH_REFRESH_PURPOSE ? 'OFFLINE_HOOK02_PASS' : 'OFFLINE_GATE3A_PASS')) : 'RECOVERY_REQUIRED',
       dispatchesAdmitted: isTempAuthBypassRehearsal(state.purpose) && !state.independentEvidence
         ? (report?.attempts ?? []).filter(attempt => attempt.dispatchedAt !== null).length
         : state.dispatched,
       consumed: report?.consumed ?? null,
-      ...(state.independentEvidence ? { evidenceRequestsAdmitted: report?.bypassEvidence?.length ?? 0 } : {}) };
+      ...(state.independentEvidence ? { evidenceRequestsAdmitted:
+        (report?.bypassEvidence ?? report?.sessionResetEvidence)?.length ?? 0 } : {}) };
   } finally {
     liveRuns.delete(capability);
     journal.close();
