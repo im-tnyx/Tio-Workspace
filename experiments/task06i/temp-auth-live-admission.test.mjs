@@ -314,6 +314,7 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
       { 'expired-jwt': 4, 'expired-at-send': 5, 'cancelled-at-send': 5, 'reset-lost': 6, 'wrong-user': 6,
         'session-still-valid': 8 }[fault] ?? 7);
     assert.equal(result.evidenceRequestsAdmitted, phases.length);
+    if (fault === 'session-still-valid') assert.equal(result.consumed, 8);
     for (let i = 1; i < sendTimes.length; i++) assert.ok(sendTimes[i] - sendTimes[i - 1] >= 995);
     const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId });
     try {
@@ -690,6 +691,52 @@ test('SESSION-02/03 requires signed evidence binding and retains reset obligatio
     assert.deepEqual(report.sessionResetEvidence.map(entry => entry.phase), ['before_create', 'before_reset']);
     assert.deepEqual(report.sessionResetRejections, []);
   } finally { journal.close(); }
+});
+
+test('SESSION-02/03 inert reset faults reach their intended recovery stages', { concurrency: true }, async t => {
+  const cases = [
+    ['reset-lost', 6, null, []],
+    ['reset-wrong-id', 6, null, []],
+    ['reset-generic-rejection', 7, null, []],
+    ['reset-session-accepted', 8, 'matched', [7]],
+    ['reset-surviving-session', 7, 'unproven', []]
+  ];
+  await Promise.all(cases.map(([fault, ordinal, afterReset, rejections]) => t.test(fault, async t => {
+    assert.throws(() => createTempAuthPilotFixture(null, fault), /INVALID_FIXTURE_FAULT/);
+    assert.throws(() => createTempAuthPilotFixture(null, fault, TEMP_AUTH_REFRESH_PURPOSE), /INVALID_FIXTURE_FAULT/);
+    const s = setup(t, TEMP_AUTH_SESSION_RESET_PURPOSE);
+    const io = tty([...synthetic, evidenceCredential]);
+    const result = await rehearseTempAuthLiveAdmission(s.authorization({ evidenceDigest }), s.trust,
+      s.execution, fault, io.input, io.output);
+    assert.equal(result.status, 'RECOVERY_REQUIRED');
+    assert.equal(result.consumed, ordinal, 'Auth budget must reach the injected fault');
+    assert.equal(result.dispatchesAdmitted, ordinal);
+    const phases = [['before_create', 'matched'], ['before_reset', 'matched']];
+    if (afterReset) phases.push(['after_reset', afterReset]);
+    assert.equal(result.evidenceRequestsAdmitted, phases.length);
+    const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT,
+      runId: s.base.runId });
+    try {
+      const report = journal.report();
+      assert.equal(report.status, 'RECOVERY_REQUIRED');
+      assert.equal(report.liveAdmission.wire, 'inert');
+      assert.deepEqual(report.sessionResetEvidence.map(({ phase, outcome }) => [phase, outcome]), phases);
+      assert.deepEqual(report.sessionResetRejections.map(entry => [entry.ordinal, entry.providerCode]),
+        rejections.map(rejection => [rejection, 'session_not_found']));
+      assert.equal(report.attempts.some(entry => entry.kind === 'auth_delete'), false);
+      assert.equal(report.seeds[0].state, 'CREATION_VERIFIED');
+      assert.equal(report.residual.volatileInventory, true);
+      assert.deepEqual(report.residual.storage, []);
+      assert.deepEqual(report.residual.unclassified, []);
+      assert.deepEqual(report.residual.credentialDependent, [2, 4, 6]);
+      assert.deepEqual(report.attempts.slice(5).map(({ ordinal, kind, outcome, httpStatus }) =>
+        [ordinal, kind, outcome, httpStatus]), [
+        [6, 'auth_effect', ordinal === 6 ? 'failed' : 'success', ordinal === 6 ? null : 200],
+        ...(ordinal >= 7 ? [[7, 'read', 'failed', ordinal === 8 ? 403 : null]] : []),
+        ...(ordinal === 8 ? [[8, 'read', 'failed', null]] : [])
+      ]);
+    } finally { journal.close(); }
+  })));
 });
 
 test('Gate 3A rejects mismatched masked credentials before reserving a request', async t => {

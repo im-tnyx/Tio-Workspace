@@ -41,6 +41,9 @@ const FAULTS = new Set(['none', 'preexisting', 'generic-404', 'unreadable-404', 
   'refresh-initial-foreign-session', 'refresh-replacement-foreign-session', 'refresh-same-counter',
   'refresh-different-bytes-same-counter', 'refresh-decreasing-counter', 'refresh-large-counter-advance',
   'refresh-large-counter-stale', 'refresh-modern-to-legacy']);
+const SESSION_RESET_FIXTURE_FAULTS = new Set([
+  'reset-lost', 'reset-wrong-id', 'reset-generic-rejection', 'reset-session-accepted', 'reset-surviving-session'
+]);
 
 export function readTempAuthRuntimeIdentity() {
   const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -112,7 +115,9 @@ function syntheticModernRefreshCredential(counter, sessionId = 'aaaaaaaa-aaaa-4a
 }
 
 export function createTempAuthPilotFixture(seed, fault, purpose = TEMP_AUTH_ORIGINAL_PURPOSE) {
-  if (!FAULTS.has(fault)) throw new Error('TEMP_AUTH_INVALID_FIXTURE_FAULT');
+  if (!FAULTS.has(fault) && !(purpose === TEMP_AUTH_SESSION_RESET_PURPOSE && SESSION_RESET_FIXTURE_FAULTS.has(fault))) {
+    throw new Error('TEMP_AUTH_INVALID_FIXTURE_FAULT');
+  }
   tempAuthProbesForPurpose(purpose);
   const now = Math.floor(Date.now() / 1000);
   const wrongUser = 'cccccccc-cccc-4ccc-accc-cccccccccccc';

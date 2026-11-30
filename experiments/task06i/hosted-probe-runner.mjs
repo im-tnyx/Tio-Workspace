@@ -335,6 +335,8 @@ function seedCanDelete(inventory, seed, activeOrdinal = null) {
       inventory.createdUsers.get(seed.userId)?.creationProof !== seed.creationProof) return false;
   const state = journalForRun(inventory.runId)?.state;
   if (!state || state.recovery || state.terminal || state.inventoryKinds.has('auth') ||
+      (state.sessionResetEvidence.size > 0 &&
+        (!state.sessionResetRejections.has(8) || state.attempts[7]?.httpStatus !== 403)) ||
       [...state.obligations].some(([key, kind]) => kind === 'auth' && key !== seed.key) ||
       state.attempts.some(a => a.ordinal !== activeOrdinal && a.dispatchedAt !== null && !state.resolvedAttempts.has(a.ordinal) &&
         ['seed_create', 'auth_effect', 'auth_delete'].includes(a.kind) && (a.resourceKey !== seed.key || a.outcome !== 'success')) ||
