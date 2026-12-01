@@ -51,7 +51,7 @@ async function loadSocketTestAdmission() {
       const loaded = next(url, context);
       if (url !== admission) return loaded;
       const instrumentation = `
-        export { executeAdmittedRun };
+        export { executeAdmittedRun, readOwnerTrust as readNativeOwnerTrust };
         let consumedEvidenceReceipt;
         const consumeOnce = consumeTempAuthBypassEvidenceDispatch;
         consumeTempAuthBypassEvidenceDispatch = receipt => {
@@ -652,13 +652,53 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
   oldReceipt[0] = 'tio-temp-trust-receipt-v1';
   await rejectWith('legacy installation rejection', () => writeFileSync(receiptPath, JSON.stringify(oldReceipt)),
     () => writeFileSync(receiptPath, originalReceipt));
+  await t.test('installation replacement before first Auth dispatch', async () => {
+    const native = await loadSocketTestAdmission();
+    const scopeStatement = { ...statement, purpose: TEMP_AUTH_OTP_REHEARSAL, runId: 'h4-' + randomUUID() };
+    const scopeEnvelope = { statement: scopeStatement, preflight: s.preflight,
+      signature: sign(null, tempAuthLivePayload(scopeStatement), keys.privateKey).toString('base64url') };
+    const execution = { operator: 'node', head, digest: runtime.runtimeDigest,
+      reviewedTree: tree, mergedTree: tree, mergeParent: parent };
+    const io = tty([...synthetic, evidenceCredential]);
+    const opened = [];
+    const nonemptyWrites = [];
+    let authWrites = 0;
+    const reply = (options, headers, body) => {
+      if (options.hostname !== 'api.supabase.com') { authWrites++; throw new Error('AUTH_WRITE_FORBIDDEN'); }
+      assert.equal(options.method, 'POST');
+      assert.match(headers, /^authorization: Bearer localFixtureOnlyEvidence12345678$/im);
+      const [projectRef, purpose, runId, phase, email, userId, nonce] = JSON.parse(body).parameters;
+      assert.equal(projectRef, TEMP_AUTH_PROJECT);
+      assert.equal(purpose, TEMP_AUTH_OTP_REHEARSAL);
+      assert.equal(runId, scopeStatement.runId);
+      assert.equal(phase, 'before');
+      const changed = JSON.parse(ackBytes);
+      changed[2] = randomUUID();
+      writeFileSync(ackPath, JSON.stringify(changed));
+      return { status: 201, payload: JSON.stringify([{ projectRef, purpose, runId, phase, email, userId,
+        nonce, observedAt: Date.now(), authoritative: true, users: 0, foreignUser: false, sessions: false }]) };
+    };
+    try {
+      const result = await socketScenario.run({ opened, nonemptyWrites, reply, beforeSecureConnect() {} }, () =>
+        native.executeAdmittedRun(scopeEnvelope, trust, { fixtureFault: null, input: io.input,
+          output: io.output, readExecution: () => execution, readInstallation: native.readNativeOwnerTrust,
+          installationDigest: hash(ackBytes) }));
+      assert.equal(result.status, 'RECOVERY_REQUIRED');
+      assert.deepEqual(opened, ['api.supabase.com']);
+      assert.ok(nonemptyWrites.length > 0);
+      assert.deepEqual([...new Set(nonemptyWrites)], ['api.supabase.com']);
+      assert.equal(authWrites, 0);
+      assert.equal(result.dispatchesAdmitted, 0);
+    } finally { writeFileSync(ackPath, ackBytes); }
+  });
+  const journalsBeforePositive = readdirSync(s.directory).length;
   const complete = run();
   assert.equal(complete.status, 1);
   assert.equal(complete.stderr, '');
   const admitted = JSON.parse(complete.stdout);
   assert.equal(admitted.status, 'RECOVERY_REQUIRED');
   assert.equal(admitted.dispatchesAdmitted, 0);
-  assert.equal(readdirSync(s.directory).length > 0, true,
+  assert.equal(readdirSync(s.directory).length > journalsBeforePositive, true,
     'complete signed installation must pass native admission and consume the run before masked TTY');
 });
 
