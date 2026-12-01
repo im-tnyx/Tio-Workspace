@@ -50,6 +50,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify disposable Docker executor
         run: |
           set -euo pipefail
@@ -67,7 +68,7 @@ jobs:
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/source,readonly" \
             --mount "type=volume,src=$volume,dst=/work" "$image" \
-            sh -eu -c 'cp -a /source/. /work/ && chown -R node:node /work'
+            sh -eu -c 'cp -R /source/. /work/ && chown -R node:node /work'
           docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN \
             --security-opt no-new-privileges --workdir /work \
             --mount "type=volume,src=$volume,dst=/work,readonly" \
