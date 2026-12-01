@@ -201,13 +201,23 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
     // fixture setup, before any socket response or retention packet exists.
     // The reviewer receives this separate test-generated anchor as an input;
     // production acceptance still requires independently established trust.
+    const independentAnchor = {
+      trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedTrust: s.trust,
+      trustedExecution: s.execution, expectedWire: 'hosted',
+      ...(installationDigest === null ? {} : { trustedInstallationDigest: installationDigest })
+    };
+    const anchorDirectory = fault === 'accepted' ? mkdtempSync(join(realpathSync.native(tmpdir()), 'tio-retained-anchor-')) : null;
+    if (anchorDirectory !== null) {
+      t.after(() => rmSync(anchorDirectory, { recursive: true, force: true }));
+      writeFileSync(join(anchorDirectory, runId + '.json'), JSON.stringify(independentAnchor),
+        { flag: 'wx', mode: 0o600 });
+    }
     if (process.env.TIO_RETENTION_ANCHOR_DIRECTORY &&
         ['accepted', 'legacy-error', 'creation-201', 'deletion-204'].includes(fault)) {
       mkdirSync(process.env.TIO_RETENTION_ANCHOR_DIRECTORY, { recursive: true, mode: 0o700 });
       writeFileSync(join(process.env.TIO_RETENTION_ANCHOR_DIRECTORY, runId + '.json'), JSON.stringify({
         evidenceClass: 'OFFLINE_SYNTHETIC_FIXTURE_ANCHOR', capturedBeforeDispatch: true,
-        trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedTrust: s.trust,
-        trustedExecution: s.execution, expectedWire: 'hosted'
+        ...independentAnchor
       }), { flag: 'wx', mode: 0o600 });
     }
     const io = tty([...synthetic, evidenceCredential]);
@@ -391,10 +401,23 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
         trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedExecution: s.execution, expectedWire: 'hosted',
         ...(installationDigest === null ? {} : { trustedInstallationDigest: installationDigest }) });
       assert.equal(acceptance.status, 'SIGNED_RUNTIME_ATTESTATION_VERIFIED');
+      const independentlyReconstructed = anchorDirectory === null
+        ? JSON.parse(JSON.stringify(independentAnchor))
+        : JSON.parse(readFileSync(join(anchorDirectory, runId + '.json'), 'utf8'));
+      assert.equal(verifySessionResetRetainedAuthorization({ inspection: JSON.parse(JSON.stringify(inspection)),
+        envelope: JSON.parse(JSON.stringify(envelope)), ...independentlyReconstructed }).status,
+      'SIGNED_RUNTIME_ATTESTATION_VERIFIED');
       if (installationDigest !== null) assert.throws(() => verifySessionResetRetainedAuthorization({
         inspection, envelope, trustedTrust: s.trust, trustedOwnerKeySha256: s.trust.ownerKeySha256,
         trustedExecution: s.execution, expectedWire: 'hosted'
       }), /RETAINED_AUTHORIZATION_SCOPE/);
+      if (installationDigest === null) assert.throws(() => verifySessionResetRetainedAuthorization({
+        inspection, envelope, ...independentAnchor, trustedInstallationDigest: hash('foreign-install')
+      }), /RETAINED_AUTHORIZATION_SCOPE/);
+      else for (const invalidPin of [null, 'invalid', hash('foreign-install')]) {
+        assert.throws(() => verifySessionResetRetainedAuthorization({ inspection, envelope,
+          ...independentAnchor, trustedInstallationDigest: invalidPin }), /RETAINED_AUTHORIZATION_SCOPE/);
+      }
       const retained = JSON.stringify(inspection.packet);
       assert.equal(retained.includes(accessToken), false);
       assert.equal(retained.includes(initialPassword), false);

@@ -144,10 +144,11 @@ export function verifySessionResetRetainedAuthorization(rawOptions) {
   const { header, records, journal } = packet;
   const envelope = exact(options.envelope, ['statement', 'signature', 'preflight']);
   const statement = exact(envelope.statement, payloadFields(envelope.statement));
-  if (!Object.hasOwn(statement, 'evidenceDigest') ||
-      (Object.hasOwn(statement, 'installationDigest') &&
-        (!sha64.test(options.trustedInstallationDigest ?? '') ||
-          options.trustedInstallationDigest !== statement.installationDigest))) {
+  const pinned = Object.hasOwn(options, 'trustedInstallationDigest');
+  const bound = Object.hasOwn(statement, 'installationDigest');
+  if (!Object.hasOwn(statement, 'evidenceDigest') || pinned !== bound ||
+      (pinned && (!sha64.test(options.trustedInstallationDigest) ||
+        options.trustedInstallationDigest !== statement.installationDigest))) {
     throw fail('RETAINED_AUTHORIZATION_SCOPE');
   }
   const trust = exact(options.trustedTrust, trustFields);
