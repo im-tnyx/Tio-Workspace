@@ -192,3 +192,23 @@ for (const [name, mutate] of Object.entries(adverse)) {
     assert.throws(() => validateSessionResetEvidencePacket(packet), fail);
   });
 }
+
+
+for (const [name, ordinal, status, outcome, accepted] of [
+  ['creation 201', 2, 201, 'success', true],
+  ['deletion 204', 9, 204, 'success', true],
+  ['deletion other successful 2xx', 9, 202, 'success', true],
+  ['creation unsupported 202', 2, 202, 'success', false],
+  ['creation failed outcome', 2, 201, 'failed', false],
+  ['deletion failed outcome', 9, 204, 'failed', false],
+  ['deletion redirect', 9, 300, 'success', false],
+  ['baseline strict 201 rejection', 5, 201, 'success', false],
+  ['password update strict 201 rejection', 6, 201, 'success', false]
+]) {
+  test('retention lifecycle contract ' + name, () => {
+    const packet = fixture();
+    Object.assign(packet.journal.attempts[ordinal - 1], { httpStatus: status, outcome });
+    if (accepted) assert.equal(validateSessionResetEvidencePacket(packet).complete, true);
+    else assert.throws(() => validateSessionResetEvidencePacket(packet));
+  });
+}

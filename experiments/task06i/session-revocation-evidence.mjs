@@ -439,7 +439,11 @@ export function validateSessionResetEvidencePacket(options) {
   const expectedKinds = ['read', 'seed_create', 'read', 'auth_effect', 'read', 'auth_effect', 'read', 'read', 'auth_delete', 'read'];
   const expectedStatuses = [404, 200, 200, 200, 200, 200, 403, 403, 200, 404];
   for (const [index, attempt] of journal.attempts.entries()) {
-    if (attempt.kind !== expectedKinds[index] || attempt.httpStatus !== expectedStatuses[index] ||
+    const lifecycleStatus = index === 1 ? [200, 201].includes(attempt.httpStatus) :
+      index === 8 ? Number.isInteger(attempt.httpStatus) && attempt.httpStatus >= 200 && attempt.httpStatus < 300 :
+      attempt.httpStatus === expectedStatuses[index];
+    if (attempt.kind !== expectedKinds[index] || !lifecycleStatus ||
+        ([1, 8].includes(index) && attempt.outcome !== 'success') ||
         (index > 0 && attempt.dispatchedAt < journal.attempts[index - 1].dispatchedAt)) resetReject();
   }
   if (journal.attempts[1].resourceKey !== seedKey || journal.attempts[8].resourceKey !== seedKey) resetReject();

@@ -15,7 +15,7 @@ import { assertTempAuthBypassFixtureRequest, dispatchTempAuthHostedRequest,
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 import { reopenOfflineRecoveryJournal, inspectSessionResetEvidenceJournal } from './offline-recovery-journal.mjs';
 import {
-  createTempAuthDispatchReceiptStore, rehearseTempAuthLiveAdmission, tempAuthLivePayload,
+  createTempAuthDispatchReceiptStore, rehearseTempAuthLiveAdmission, tempAuthLivePayload, verifySessionResetRetainedAuthorization,
   tempAuthPreflightDigest, verifyTempAuthLiveAuthorization
 } from './temp-auth-live-admission.mjs';
 import { TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE, TEMP_AUTH_SESSION_RESET_PURPOSE, tempAuthRequestPlan,
@@ -186,12 +186,25 @@ test('native Management evidence over in-memory HTTPS', async t => {
 
 test('native SESSION-02/03 password reset and authoritative readbacks', async t => {
   const native = await loadSocketTestAdmission();
-  await Promise.all(['accepted', 'legacy-error', 'reset-lost', 'wrong-user', 'conflicting-code',
+  await Promise.all(['accepted', 'legacy-error', 'creation-201', 'deletion-204', 'reset-lost', 'wrong-user', 'conflicting-code',
     'surviving-session', 'replayed-evidence', 'session-still-valid', 'expired-jwt', 'expired-at-send',
     'cancelled-at-send', 'invalid-final-absence', 'retention-write-failure', 'retention-response-write-failure'].map(fault => t.test(fault, async t => {
     const s = setup(t, TEMP_AUTH_SESSION_RESET_PURPOSE);
     const envelope = s.authorization({ evidenceDigest });
     const { runId } = envelope.statement;
+    // Save the synthetic trust/runtime anchor outside packet directories at
+    // fixture setup, before any socket response or retention packet exists.
+    // The reviewer receives this separate test-generated anchor as an input;
+    // production acceptance still requires independently established trust.
+    if (process.env.TIO_RETENTION_ANCHOR_DIRECTORY &&
+        ['accepted', 'legacy-error', 'creation-201', 'deletion-204'].includes(fault)) {
+      mkdirSync(process.env.TIO_RETENTION_ANCHOR_DIRECTORY, { recursive: true, mode: 0o700 });
+      writeFileSync(join(process.env.TIO_RETENTION_ANCHOR_DIRECTORY, runId + '.json'), JSON.stringify({
+        evidenceClass: 'OFFLINE_SYNTHETIC_FIXTURE_ANCHOR', capturedBeforeDispatch: true,
+        trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedTrust: s.trust,
+        trustedExecution: s.execution, expectedWire: 'hosted'
+      }), { flag: 'wx', mode: 0o600 });
+    }
     const io = tty([...synthetic, evidenceCredential]);
     const opened = [];
     const nonemptyWrites = [];
@@ -312,6 +325,8 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
           error_code: 'session_not_found', msg: 'Session from session_id claim in JWT does not exist'
         });
       }
+      if (index === 2 && fault === 'creation-201') return json(201, seed);
+      if (index === 9 && fault === 'deletion-204') return { status: 204, payload: '' };
       return json(200, index === 9 ? {} : seed);
     }
     function beforeSecureConnect() {
@@ -325,7 +340,7 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
       native.executeAdmittedRun(envelope, s.trust, { fixtureFault: null, input: io.input, output: io.output,
         readExecution: () => s.execution }));
     if (replyError) throw replyError;
-    const passed = ['accepted', 'legacy-error'].includes(fault);
+    const passed = ['accepted', 'legacy-error', 'creation-201', 'deletion-204'].includes(fault);
     assert.equal(authCalls.length, passed || fault === 'invalid-final-absence' ? 10 :
       { 'expired-jwt': 4, 'expired-at-send': 5, 'cancelled-at-send': 5, 'retention-write-failure': 5,
         'retention-response-write-failure': 6, 'reset-lost': 6, 'wrong-user': 6,
@@ -353,7 +368,7 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
       assert.equal(report.residual.volatileInventory, !passed);
       if (!passed && fault !== 'invalid-final-absence') assert.equal(authCalls.some(call => call.startsWith('DELETE')), false);
       if (passed) {
-        assert.deepEqual(report.attempts.map(attempt => attempt.httpStatus), [404, 200, 200, 200, 200, 200, 403, 403, 200, 404]);
+        assert.deepEqual(report.attempts.map(attempt => attempt.httpStatus), [404, fault === 'creation-201' ? 201 : 200, 200, 200, 200, 200, 403, 403, fault === 'deletion-204' ? 204 : 200, 404]);
         assert.deepEqual(report.sessionResetRejections.map(entry => [entry.ordinal, entry.providerCode]),
           [[7, 'session_not_found'], [8, 'session_not_found']]);
       }
@@ -362,6 +377,9 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
     if (passed) {
       assert.equal(inspection.evidenceStatus, 'COMPLETE_RUNTIME_ATTESTATION');
       assert.equal(inspection.packet.records.length, 13);
+      const acceptance = verifySessionResetRetainedAuthorization({ inspection, envelope, trustedTrust: s.trust,
+        trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedExecution: s.execution, expectedWire: 'hosted' });
+      assert.equal(acceptance.status, 'SIGNED_RUNTIME_ATTESTATION_VERIFIED');
       const retained = JSON.stringify(inspection.packet);
       assert.equal(retained.includes(accessToken), false);
       assert.equal(retained.includes(initialPassword), false);
@@ -371,7 +389,7 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
       assert.equal(retained.includes(evidenceCredential), false);
       // Explicitly opt-in test-only export contains synthetic metadata and public
       // verification artifacts. Production code never consults this variable.
-      if (fault === 'accepted' && process.env.TIO_RETENTION_FIXTURE_DIRECTORY) {
+      if (process.env.TIO_RETENTION_FIXTURE_DIRECTORY) {
         const destination = join(process.env.TIO_RETENTION_FIXTURE_DIRECTORY, runId);
         mkdirSync(destination, { recursive: true, mode: 0o700 });
         writeFileSync(join(destination, 'packet.json'), JSON.stringify(inspection.packet), { mode: 0o600 });
@@ -381,7 +399,7 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
         writeFileSync(join(destination, 'canonical-payload.bin'), tempAuthLivePayload(envelope.statement), { mode: 0o600 });
         writeFileSync(join(destination, 'signature.bin'), Buffer.from(envelope.signature, 'base64url'), { mode: 0o600 });
         copyFileSync(join(s.directory, runId + '.sqlite'), join(destination, runId + '.sqlite'));
-        writeFileSync(join(destination, 'provenance.json'), JSON.stringify({ evidenceClass: 'OFFLINE_SYNTHETIC_NATIVE_SOCKET',
+        writeFileSync(join(destination, 'provenance.json'), JSON.stringify({ evidenceClass: 'OFFLINE_SYNTHETIC_NATIVE_SOCKET', scenario: fault,
           requestCount: authCalls.length, managementPhases: phases, hostedAuthRequests: 0 }), { mode: 0o600 });
       }
     } else {

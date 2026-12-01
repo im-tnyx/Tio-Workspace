@@ -1,5 +1,7 @@
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, openSync, closeSync, realpathSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, openSync, closeSync, realpathSync, readFileSync, mkdtempSync, chmodSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -854,6 +856,123 @@ export function reopenOfflineRecoveryJournal(options) {
   return openJournal(options, false);
 }
 
+// SQLite uses POSIX byte-range locks, rather than BSD flock. A shared lock
+// over its pending/reserved/shared range excludes a writer and prevents source
+// recovery while these bounded forensic bytes are copied. Recovery touches only
+// the private copy. Python is the isolated system interpreter in pinned Linux.
+const consistentCopyProgram = String.raw`
+import os, sys, json, stat, hashlib, fcntl
+request = json.load(sys.stdin)
+source = request['source']
+destination = request['destination']
+name = os.path.basename(source)
+parent = os.path.dirname(source)
+handles = []
+def reject(code):
+    raise RuntimeError(code)
+def private_directory(path):
+    info = os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or os.path.realpath(path) != path:
+        reject('UNSAFE_COPY_DIRECTORY')
+def open_source(filename, optional=False):
+    try:
+        handle = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
+    except FileNotFoundError:
+        if optional: return None
+        raise
+    handles.append(handle)
+    info = os.fstat(handle)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 1048576:
+        reject('UNSAFE_COPY_FILE')
+    return handle
+def read_bounded(handle):
+    before = os.fstat(handle)
+    os.lseek(handle, 0, os.SEEK_SET)
+    parts = []
+    size = 0
+    while True:
+        part = os.read(handle, 65536)
+        if not part: break
+        size += len(part)
+        if size > 1048576: reject('UNSAFE_COPY_FILE')
+        parts.append(part)
+    after = os.fstat(handle)
+    if (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns,before.st_ctime_ns) != (after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns):
+        reject('SOURCE_CHANGED')
+    return b''.join(parts)
+def absent_sidecars():
+    for suffix in ['-wal','-shm']:
+        try: os.stat(name+suffix, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError: continue
+        reject('UNEXPECTED_RECOVERY_SIDECAR')
+def write_copy(filename, data):
+    handle = os.open(os.path.join(destination,filename), os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    try:
+        view = memoryview(data)
+        while view:
+            written = os.write(handle,view)
+            if not written: reject('COPY_WRITE_FAILED')
+            view = view[written:]
+        os.fsync(handle)
+    finally: os.close(handle)
+def manifest(data):
+    return {'sha256':hashlib.sha256(data).hexdigest(),'size':len(data)}
+try:
+    private_directory(parent)
+    private_directory(destination)
+    directory = os.open(parent,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    handles.append(directory)
+    database = open_source(name)
+    try: fcntl.lockf(database,fcntl.LOCK_SH|fcntl.LOCK_NB,512,1073741824,os.SEEK_SET)
+    except BlockingIOError: reject('SOURCE_NOT_QUIESCENT')
+    absent_sidecars()
+    rollback = open_source(name+'-journal',True)
+    data = read_bounded(database)
+    if not data: reject('UNSAFE_COPY_FILE')
+    sidecar = None if rollback is None else read_bounded(rollback)
+    write_copy(name,data)
+    if sidecar is not None: write_copy(name+'-journal',sidecar)
+    if data != read_bounded(database) or (rollback is not None and sidecar != read_bounded(rollback)):
+        reject('SOURCE_CHANGED')
+    for filename,handle in [(name,database),(name+'-journal',rollback)]:
+        if handle is None:
+            try: os.stat(filename,dir_fd=directory,follow_symlinks=False)
+            except FileNotFoundError: continue
+            reject('SOURCE_CHANGED')
+        current = os.stat(filename,dir_fd=directory,follow_symlinks=False)
+        opened = os.fstat(handle)
+        if current.st_ino != opened.st_ino or current.st_dev != opened.st_dev or not stat.S_ISREG(current.st_mode):
+            reject('SOURCE_CHANGED')
+    absent_sidecars()
+    print(json.dumps({'database':manifest(data),'rollback':None if sidecar is None else manifest(sidecar)}))
+except Exception as error:
+    code = str(error) if isinstance(error,RuntimeError) else 'CONSISTENT_COPY_FAILED'
+    print(json.dumps({'error':code}))
+    sys.exit(1)
+finally:
+    for handle in reversed(handles): os.close(handle)
+`;
+
+function copyQuiescentJournal(source, destination) {
+  const result = spawnSync('/usr/bin/python3', ['-I', '-S', '-c', consistentCopyProgram], {
+    input: JSON.stringify({ source, destination }), encoding: 'utf8',
+    env: { PATH: '/usr/bin:/bin' }, timeout: 10_000, maxBuffer: 8192, windowsHide: true
+  });
+  let manifest;
+  try { manifest = JSON.parse(result.stdout); } catch { throw fail('RECOVERY_CONSISTENT_COPY_FAILED'); }
+  if (result.status !== 0 || manifest.error) {
+    const codes = ['SOURCE_NOT_QUIESCENT', 'SOURCE_CHANGED', 'UNSAFE_COPY_FILE', 'UNSAFE_COPY_DIRECTORY', 'UNEXPECTED_RECOVERY_SIDECAR'];
+    throw fail(codes.includes(manifest.error) ? 'RECOVERY_' + manifest.error : 'RECOVERY_CONSISTENT_COPY_FAILED');
+  }
+  if (!manifest.database || !/^[a-f0-9]{64}$/.test(manifest.database.sha256) ||
+      !Number.isSafeInteger(manifest.database.size) || manifest.database.size <= 0 || manifest.database.size > 1024 * 1024 ||
+      (manifest.rollback !== null && (!/^[a-f0-9]{64}$/.test(manifest.rollback?.sha256) ||
+        !Number.isSafeInteger(manifest.rollback.size) || manifest.rollback.size < 0 || manifest.rollback.size > 1024 * 1024))) {
+    throw fail('RECOVERY_CONSISTENT_COPY_FAILED');
+  }
+  return manifest;
+}
+
 // Read-only evidence reconstruction never appends recovery markers or upgrades
 // historical journals. Only the original replayed state supplies the proof DTO.
 export function inspectSessionResetEvidenceJournal(rawOptions) {
@@ -861,11 +980,25 @@ export function inspectSessionResetEvidenceJournal(rawOptions) {
   if (options.projectRef !== RECOVERY_PROJECT || typeof options.runId !== 'string' || !runPattern.test(options.runId)) {
     throw fail('INVALID_RECOVERY_OPTIONS');
   }
-  const path = join(directoryPath(options.directory), options.runId + '.sqlite');
-  verifyFiles(path, false);
-  const { DatabaseSync } = require('node:sqlite');
-  const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+  if (active.has(options.runId)) throw fail('RECOVERY_SOURCE_NOT_QUIESCENT');
+  const source = join(directoryPath(options.directory), options.runId + '.sqlite');
+  verifyFiles(source, false);
+  // Existing clean Windows inspection stays read-only. Hot-journal recovery
+  // requires the pinned Linux environment and its real SQLite byte-range lock.
+  if (process.platform !== 'linux' && stat(source + '-journal')?.size) {
+    throw fail('RECOVERY_QUIESCENCE_LOCK_UNAVAILABLE');
+  }
+  const temporary = process.platform === 'linux' ? mkdtempSync(join(realpathSync.native(tmpdir()), 'tio-retained-copy-')) : null;
+  let db;
   try {
+    if (temporary) chmodSync(temporary, 0o700);
+    const sourceArtifactHashes = temporary ? copyQuiescentJournal(source, temporary) :
+      { database: { sha256: digest(readFileSync(source)), size: stat(source).size }, rollback: null };
+    const path = temporary ? join(temporary, options.runId + '.sqlite') : source;
+    const { DatabaseSync } = require('node:sqlite');
+    // Ordinary SQLite recovery of the copied database honors its copied rollback
+    // sidecar. Immutable mode is deliberately excluded.
+    db = new DatabaseSync(path, { readOnly: !temporary, allowExtension: false });
     db.exec('PRAGMA trusted_schema = OFF;');
     const schema = db.prepare('SELECT type, name, sql FROM sqlite_schema').all();
     if (db.prepare('PRAGMA integrity_check(1)').get().integrity_check !== 'ok' || schema.length !== 1 ||
@@ -886,11 +1019,15 @@ export function inspectSessionResetEvidenceJournal(rawOptions) {
     const journal = retentionJournalSummary(state, options.runId);
     const packet = state.retentionHeader ? { header: state.retentionHeader, records: state.retentionRecords, journal } : null;
     const validation = state.terminal && packet ? validateSessionResetEvidencePacket(packet) : null;
-    return { runId: options.runId, journalSha256: digest(readFileSync(path)),
+    return { runId: options.runId, journalSha256: sourceArtifactHashes.database.sha256, sourceArtifactHashes,
+      recoveredJournalSha256: digest(readFileSync(path)), inspectionMethod: temporary ? 'private-consistent-copy' : 'read-only-clean-source',
       status: state.terminal ? 'CLEANUP_VERIFIED_SUCCESS' : 'RECOVERY_REQUIRED',
       evidenceStatus: validation ? 'COMPLETE_RUNTIME_ATTESTATION' : packet ? 'INCOMPLETE' : 'LEGACY_EVIDENCE_INSUFFICIENT',
       packet, validation };
-  } finally { db.close(); }
+  } finally {
+    try { db?.close(); }
+    finally { if (temporary) rmSync(temporary, { recursive: true, force: true }); }
+  }
 }
 
 export function requireOfflineRecoveryJournal(handle) {

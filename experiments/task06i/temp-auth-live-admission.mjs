@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, constants } from 'node:fs';
 import { userInfo } from 'node:os';
+import { types as utilTypes } from 'node:util';
+import { validateSessionResetEvidencePacket } from './session-revocation-evidence.mjs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createOfflineRecoveryJournal, recoveryOptions, requireOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
@@ -104,6 +106,72 @@ export function tempAuthPreflightDigest(raw) {
 
 export function verifyTempAuthLiveAuthorization(raw, rawTrust, observed, now) {
   return verifyAuthorization(raw, rawTrust, observed, now, false);
+}
+
+/**
+ * Accept a retained local attestation only against separately established owner
+ * trust and runtime provenance. Artifact-contained trust is an input to inspect,
+ * never an implicit trust anchor. This function grants no live capability.
+ */
+export function verifySessionResetRetainedAuthorization(rawOptions) {
+  const options = exact(rawOptions, ['inspection', 'envelope', 'trustedTrust',
+    'trustedOwnerKeySha256', 'trustedExecution', 'expectedWire']);
+  const rawInspection = options.inspection;
+  if (!rawInspection || typeof rawInspection !== 'object' || utilTypes.isProxy(rawInspection) ||
+      Array.isArray(rawInspection)) throw fail('RETAINED_INSPECTION');
+  // Inspection metadata can include source-copy hashes. Reject accessors and
+  // proxies while allowing that read-only inspector to add provenance fields.
+  const inspection = recoveryOptions(rawInspection, Object.getOwnPropertyNames(rawInspection));
+  if (inspection.status !== 'CLEANUP_VERIFIED_SUCCESS' ||
+      inspection.evidenceStatus !== 'COMPLETE_RUNTIME_ATTESTATION' ||
+      !sha64.test(inspection.journalSha256) || !['hosted', 'inert'].includes(options.expectedWire) ||
+      typeof options.trustedOwnerKeySha256 !== 'string' || !sha64.test(options.trustedOwnerKeySha256)) {
+    throw fail('RETAINED_INSPECTION');
+  }
+  const packet = exact(inspection.packet, ['header', 'records', 'journal']);
+  const consistency = validateSessionResetEvidencePacket(packet);
+  const { header, records, journal } = packet;
+  const envelope = exact(options.envelope, ['statement', 'signature', 'preflight']);
+  const statement = exact(envelope.statement, evidenceStatementFields);
+  const trust = exact(options.trustedTrust, trustFields);
+  const execution = exact(options.trustedExecution, ['operator', 'head', 'digest',
+    'reviewedTree', 'mergedTree', 'mergeParent']);
+  if (typeof trust.ownerPublicKey !== 'string' || trust.ownerPublicKey.length > 256) {
+    throw fail('RETAINED_TRUST_ANCHOR');
+  }
+  const key = createPublicKey(trust.ownerPublicKey);
+  const ownerKeySha256 = hash(key.export({ format: 'der', type: 'spki' }));
+  if (key.asymmetricKeyType !== 'ed25519' || ownerKeySha256 !== options.trustedOwnerKeySha256 ||
+      trust.ownerKeySha256 !== options.trustedOwnerKeySha256 ||
+      header.wire !== options.expectedWire || journal.liveAdmission.wire !== options.expectedWire ||
+      inspection.runId !== header.runId || statement.purpose !== TEMP_AUTH_SESSION_RESET_PURPOSE ||
+      ['projectRef', 'purpose', 'runId', 'baseHead', 'reviewedHead', 'mergedHead', 'runtimeDigest', 'tree']
+        .some(field => header[field] !== statement[field]) ||
+      journal.liveAdmission.operator !== statement.operator || statement.operator !== trust.operator ||
+      header.authorizationDigest !== hash(tempAuthLivePayload(statement)) ||
+      journal.liveAdmission.authorizationDigest !== header.authorizationDigest) {
+    throw fail('RETAINED_AUTHORIZATION_SCOPE');
+  }
+  // All retained execution boundaries must fit the original signed window.
+  // Current wall-clock time is intentionally irrelevant to offline acceptance.
+  const times = journal.attempts.flatMap(attempt => [attempt.reservedAt, attempt.dispatchedAt]);
+  for (const record of records) {
+    times.push(record.recordedAt);
+    if (record.kind === 'management') times.push(record.details.startedAt, record.details.receivedAt);
+  }
+  for (const entry of journal.sessionResetEvidence) times.push(entry.startedAt, entry.completedAt);
+  for (const entry of journal.sessionResetRejections) times.push(entry.at);
+  if (times.some(time => !Number.isSafeInteger(time) || time <= 0)) throw fail('RETAINED_EXECUTION_TIME');
+  const firstExecutionAt = Math.min(...times);
+  const lastExecutionAt = Math.max(...times);
+  const verified = verifyTempAuthLiveAuthorization(envelope, trust, execution, firstExecutionAt);
+  verifyTempAuthLiveAuthorization(envelope, trust, execution, lastExecutionAt);
+  if (verified.authorizationDigest !== header.authorizationDigest || !verified.independentEvidence) {
+    throw fail('RETAINED_AUTHORIZATION_SCOPE');
+  }
+  return Object.freeze({ status: 'SIGNED_RUNTIME_ATTESTATION_VERIFIED', authority: 'runtime-attested',
+    runId: header.runId, wire: options.expectedWire, ownerKeySha256, authorizationDigest: verified.authorizationDigest,
+    packetDigest: consistency.packetDigest, firstExecutionAt, lastExecutionAt });
 }
 
 function verifyAuthorization(raw, rawTrust, observed, now, allowInertBypass) {
