@@ -653,6 +653,7 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
   await rejectWith('legacy installation rejection', () => writeFileSync(receiptPath, JSON.stringify(oldReceipt)),
     () => writeFileSync(receiptPath, originalReceipt));
   await t.test('installation replacement before first Auth dispatch', async () => {
+    chownSync(s.directory, 0, 0);
     const native = await loadSocketTestAdmission();
     const scopeStatement = { ...statement, purpose: TEMP_AUTH_OTP_REHEARSAL, runId: 'h4-' + randomUUID() };
     const scopeEnvelope = { statement: scopeStatement, preflight: s.preflight,
@@ -689,7 +690,7 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
       assert.deepEqual([...new Set(nonemptyWrites)], ['api.supabase.com']);
       assert.equal(authWrites, 0);
       assert.equal(result.dispatchesAdmitted, 0);
-    } finally { writeFileSync(ackPath, ackBytes); }
+    } finally { writeFileSync(ackPath, ackBytes); chownSync(s.directory, 1000, 1000); }
   });
   const journalsBeforePositive = readdirSync(s.directory).length;
   const complete = run();
