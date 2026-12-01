@@ -654,7 +654,10 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
     () => writeFileSync(receiptPath, originalReceipt));
   const complete = run();
   assert.equal(complete.status, 1);
-  assert.match(complete.stderr, /TEMP_AUTH_ADMISSION_BLOCKED/);
+  assert.equal(complete.stderr, '');
+  const admitted = JSON.parse(complete.stdout);
+  assert.equal(admitted.status, 'RECOVERY_REQUIRED');
+  assert.equal(admitted.dispatchesAdmitted, 0);
   assert.equal(readdirSync(s.directory).length > 0, true,
     'complete signed installation must pass native admission and consume the run before masked TTY');
 });
