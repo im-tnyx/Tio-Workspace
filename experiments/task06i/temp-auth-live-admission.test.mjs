@@ -561,8 +561,8 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
   assert.equal(runtime.runtimeHead, head);
   const trust = { ...s.trust, operator: 'node', baseHead: parent, reviewedHead: head,
     mergedHead: head, tree, runtimeDigest: runtime.runtimeDigest };
+  assert.equal(statSync(s.directory).mode & 0o777, 0o700);
   chownSync(s.directory, 1000, 1000);
-  chmodSync(s.directory, 0o700);
   const root = '/etc/tio-workspace';
   const trustPath = join(root, 'temp-auth-live-trust.json');
   const receiptPath = join(root, 'temp-auth-install-receipt.json');

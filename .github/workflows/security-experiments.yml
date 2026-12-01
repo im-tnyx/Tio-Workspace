@@ -70,6 +70,7 @@ jobs:
             --mount "type=volume,src=$volume,dst=/work" "$image" \
             sh -eu -c 'cp -R /source/. /work/ && chown -R node:node /work'
           docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN \
+            --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add FOWNER \
             --security-opt no-new-privileges --workdir /work \
             --mount "type=volume,src=$volume,dst=/work,readonly" \
             --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
