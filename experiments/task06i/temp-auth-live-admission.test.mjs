@@ -51,7 +51,8 @@ async function loadSocketTestAdmission() {
       const loaded = next(url, context);
       if (url !== admission) return loaded;
       const instrumentation = `
-        export { executeAdmittedRun, readOwnerTrust as readNativeOwnerTrust };
+        export { executeAdmittedRun, readOwnerTrust as readNativeOwnerTrust,
+          readPinnedRootFile as readNativePinnedRootFile };
         let consumedEvidenceReceipt;
         const consumeOnce = consumeTempAuthBypassEvidenceDispatch;
         consumeTempAuthBypassEvidenceDispatch = receipt => {
@@ -622,6 +623,8 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
   writeFileSync(envelopePath, JSON.stringify(envelope));
   await rejectWith('wrong owner', () => chownSync(receiptPath, 1000, 1000),
     () => chownSync(receiptPath, 0, 0));
+  await rejectWith('wrong group', () => chownSync(receiptPath, 0, 1000),
+    () => chownSync(receiptPath, 0, 0));
   await rejectWith('unsafe file permissions', () => chmodSync(ackPath, 0o666),
     () => chmodSync(ackPath, 0o644));
   await rejectWith('unsafe ancestor permissions', () => chmodSync(root, 0o777),
@@ -630,8 +633,18 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
     () => unlinkSync(join(root, 'extra')));
   await rejectWith('symlink receipt', () => { unlinkSync(receiptPath); symlinkSync(trustPath, receiptPath); },
     () => { unlinkSync(receiptPath); writeFileSync(receiptPath, receiptBytes, { flag: 'wx', mode: 0o644 }); });
-  await rejectWith('hardlink receipt', () => linkSync(receiptPath, join(root, 'extra')),
-    () => unlinkSync(join(root, 'extra')));
+  await t.test('hardlink rejected by native file loader', async () => {
+    const native = await loadSocketTestAdmission();
+    const original = join(realpathSync.native(tmpdir()), 'tio-pr62-link-' + randomUUID());
+    const alias = original + '.alias';
+    writeFileSync(original, receiptBytes, { flag: 'wx', mode: 0o644 });
+    try {
+      linkSync(original, alias);
+      assert.equal(statSync(original).nlink, 2);
+      assert.throws(() => native.readNativePinnedRootFile(original, 2048), /INSTALLATION_INCOMPLETE/);
+    } finally { if (readdirSync(tmpdir()).includes(alias.split('/').at(-1))) unlinkSync(alias);
+      unlinkSync(original); }
+  });
   const originalReceipt = readFileSync(receiptPath);
   const wrongReceipt = JSON.parse(originalReceipt);
   wrongReceipt[5] = (identity.dev + 1n).toString();
