@@ -557,9 +557,12 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const parent = execFileSync('git', ['rev-parse', 'HEAD^'], { encoding: 'utf8' }).trim();
   const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+  const reviewed = execFileSync('git', ['rev-parse', 'refs/pr62/synthetic-reviewed'], { encoding: 'utf8' }).trim();
+  assert.notEqual(reviewed, head);
+  assert.equal(execFileSync('git', ['rev-parse', reviewed + '^{tree}'], { encoding: 'utf8' }).trim(), tree);
   const runtime = readTempAuthRuntimeIdentity();
   assert.equal(runtime.runtimeHead, head);
-  const trust = { ...s.trust, operator: 'node', baseHead: parent, reviewedHead: head,
+  const trust = { ...s.trust, operator: 'node', baseHead: parent, reviewedHead: reviewed,
     mergedHead: head, tree, runtimeDigest: runtime.runtimeDigest };
   assert.equal(statSync(s.directory).mode & 0o777, 0o700);
   chownSync(s.directory, 1000, 1000);
@@ -582,8 +585,9 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
   const envelopePath = join(realpathSync.native(tmpdir()), 'tio-pr62-' + randomUUID() + '.json');
   t.after(() => { unlinkSync(envelopePath); for (const path of [ackPath, receiptPath, trustPath])
     if (readdirSync(root).includes(path.split('/').at(-1))) unlinkSync(path); });
-  const statement = { ...s.base, operator: 'node', baseHead: parent, reviewedHead: head,
-    mergedHead: head, tree, runtimeDigest: runtime.runtimeDigest, installationDigest: hash(ackBytes) };
+  const statement = { ...s.base, operator: 'node', baseHead: parent, reviewedHead: reviewed,
+    mergedHead: head, tree, runtimeDigest: runtime.runtimeDigest,
+    evidenceDigest, installationDigest: hash(ackBytes) };
   const envelope = { statement, preflight: s.preflight,
     signature: sign(null, tempAuthLivePayload(statement), keys.privateKey).toString('base64url') };
   writeFileSync(envelopePath, JSON.stringify(envelope), { flag: 'wx', mode: 0o600 });

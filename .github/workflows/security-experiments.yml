@@ -68,7 +68,7 @@ jobs:
           docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges \
             --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/source,readonly" \
             --mount "type=volume,src=$volume,dst=/work" "$image" \
-            sh -eu -c 'cp -R /source/. /work/ && chown -R node:node /work'
+            sh -eu -c 'cp -R /source/. /work/ && reviewed=$(printf "%s\n" synthetic-reviewed-tree | git -C /work -c user.name=Synthetic -c user.email=synthetic@proof.invalid commit-tree "HEAD^{tree}" -p "HEAD^") && git -C /work update-ref refs/pr62/synthetic-reviewed "$reviewed" && chown -R node:node /work'
           docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN \
             --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add FOWNER \
             --security-opt no-new-privileges --workdir /work \
