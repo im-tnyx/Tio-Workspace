@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { canonicalSessionResetRecord } from './session-revocation-evidence.mjs';
 import { addAbortListener } from 'node:events';
 import { request } from 'node:https';
 import { REQUEST_INTERVAL_MS } from './offline-recovery-journal.mjs';
@@ -5,7 +7,7 @@ import { assertRunRequestNotAborted } from './run-request-budget.mjs';
 import { TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE, TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE,
   TEMP_AUTH_SESSION_RESET_PURPOSE, assertTempAuthBypassRejection, assertTempAuthRequest, assertTempAuthResponse,
   classifyTempAuthBypassIdentity, classifyTempAuthResetIdentity, prepareTempAuthResetIdentityQuery,
-  isCanonicalTempAuthRefreshCredential, isTempAuthNativeRejection, prepareTempAuthBypassIdentityQuery,
+  assertTempAuthResetRejection, isCanonicalTempAuthRefreshCredential, isTempAuthNativeRejection, prepareTempAuthBypassIdentityQuery,
   tempAuthBypassRehearsalPlan, tempAuthRequestPlan } from './temp-auth-pilot-contract.mjs';
 import { useTempAuthOperatorKey } from './temp-auth-operator-credentials.mjs';
 import { parseTempAuthResponseJson } from './temp-auth-response-json.mjs';
@@ -121,10 +123,11 @@ export function createTempAuthDispatchSequence(seedUserId, expiresAt, monotonicE
 
 export async function dispatchTempAuthHostedRequest({ authority }) {
   const {
-    seed, method, url, body, purpose, keyLease, sessionBearer, expiresAt, monotonicExpiresAt, signal,
+    seed, method, url, body, purpose, keyLease, sessionBearer, expiresAt, monotonicExpiresAt, signal, ordinal, retain,
     assertReceiptCurrent: assertDispatchReceiptCurrent
   } = consumeTempAuthLiveDispatch(authority);
-  const prepared = prepareTempAuthHostedRequest(seed, method, url, body, purpose);
+  const base = prepareTempAuthHostedRequest(seed, method, url, body, purpose);
+  const prepared = Object.freeze({ ...base, retention: retain ? { ordinal, seed, prepared: base, sessionBearer, retain } : null });
   assertTempAuthDispatchDeadline(expiresAt, monotonicExpiresAt);
   return useTempAuthOperatorKey(keyLease, prepared.keyKind, key => sendTempAuthRequest({
     prepared, key, sessionBearer, requestBody: body, expiresAt, monotonicExpiresAt,
@@ -137,11 +140,11 @@ export async function dispatchTempAuthHostedRequest({ authority }) {
 }
 
 export function readAuthenticatedTempAuthBypassIdentity(authority) {
-  const { scope, startedAt, expiresAt, monotonicExpiresAt, signal, check, withKey } =
+  const { scope, startedAt, expiresAt, monotonicExpiresAt, signal, check, withKey, retain } =
     consumeTempAuthBypassEvidenceDispatch(authority);
   const requestBody = scope.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE
     ? prepareTempAuthResetIdentityQuery(scope) : prepareTempAuthBypassIdentityQuery(scope);
-  const prepared = { evidenceScope: scope, startedAt,
+  const prepared = { evidenceScope: scope, startedAt, retainManagement: retain,
     options: nativeOptions(MANAGEMENT_HOST, 'POST', '/v1/projects/' + TEMP_AUTH_PROJECT + '/database/query/read-only') };
   return withKey(key => sendTempAuthRequest({ prepared, key, requestBody, expiresAt, monotonicExpiresAt, signal,
     assertReceiptCurrent: check }, (headers, onResponse) => request({ ...prepared.options, headers }, onResponse)));
@@ -167,7 +170,16 @@ export async function readTempAuthHostedResponse(prepared, response) {
         if (status !== 201) throw new Error('TEMP_AUTH_BYPASS_EVIDENCE_STATUS');
         const classify = prepared.evidenceScope.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE
           ? classifyTempAuthResetIdentity : classifyTempAuthBypassIdentity;
-        return classify(bytes, prepared.evidenceScope, prepared.startedAt, Date.now());
+        const receivedAt = Date.now();
+        const result = classify(bytes, prepared.evidenceScope, prepared.startedAt, receivedAt);
+        if (prepared.retainManagement) {
+          const scope = prepared.evidenceScope;
+          const [row] = parseTempAuthResponseJson(bytes);
+          prepared.retainManagement({ version: 1, kind: 'management', ordinal: { before_create: 0, before_reset: 5, after_reset: 7, after_delete: 10 }[scope.phase],
+            recordedAt: receivedAt, details: { scope, startedAt: prepared.startedAt, receivedAt, row, result,
+              observationDigest: createHash('sha256').update(JSON.stringify([scope, prepared.startedAt, result])).digest('hex') } });
+        }
+        return result;
       }
       if (prepared.rejectionPurpose) {
         assertTempAuthBypassRejection(prepared.rejectionPurpose, status, bytes);
@@ -176,11 +188,77 @@ export async function readTempAuthHostedResponse(prepared, response) {
       const body = bytes.length === 0 ? null : parseTempAuthResponseJson(bytes);
       const ok = status < 300;
       assertTempAuthResponse(prepared.options.method, TEMP_AUTH_ORIGIN + prepared.options.path, { status, ok, body });
+      captureTempAuthResetEvidence(prepared.retention, 'response', body, status);
       return Object.freeze({ status, ok, json: async () => body });
     } finally { bytes.fill(0); }
   } finally {
     for (const chunk of chunks) chunk.fill(0);
   }
+}
+
+// The native caller supplies this context only after consuming its single-use
+// dispatch authority. The fixture caller uses the same projection with inert provenance.
+export function captureTempAuthResetEvidence(context, stage, body = null, status = null) {
+  if (!context) return;
+  const { ordinal, seed, prepared, sessionBearer, retain, requestBytes } = context;
+  const recordedAt = Date.now();
+  const digest = value => createHash('sha256').update(value).digest('hex');
+  if (ordinal === 4 && stage === 'response') {
+    if (status !== 200 || body?.user?.id !== seed.userId || typeof body.access_token !== 'string') {
+      throw new Error('TEMP_AUTH_RETENTION_PASSWORD_RESPONSE');
+    }
+    const pieces = body.access_token.split('.');
+    if (pieces.length !== 3) throw new Error('TEMP_AUTH_RETENTION_TOKEN_FORMAT');
+    const claimsBytes = Buffer.from(pieces[1], 'base64url');
+    let claims;
+    try { claims = parseTempAuthResponseJson(claimsBytes); }
+    finally { claimsBytes.fill(0); }
+    const amr = Array.isArray(claims.amr) ? claims.amr.map(entry => typeof entry === 'string'
+      ? { method: entry, timestamp: null } : { method: entry?.method, timestamp: entry?.timestamp ?? null }) : null;
+    const record = { version: 1, kind: 'session', ordinal, recordedAt, details: {
+      userId: claims.sub, email: seed.email, sessionId: claims.session_id, issuer: claims.iss,
+      issuedAt: claims.iat, expiresAt: claims.exp, amr,
+      amrAuthenticated: claims.amr_authenticated === true || claims.amr_authenticated === 'true',
+      tokenDigest: digest(body.access_token) } };
+    if (record.details.userId !== seed.userId) throw new Error('TEMP_AUTH_RETENTION_USER_MISMATCH');
+    canonicalSessionResetRecord(record);
+    retain(record);
+    return;
+  }
+  if (![5, 6, 7, 8].includes(ordinal)) return;
+  const update = ordinal === 6;
+  let requestFieldNames = null;
+  if (update && stage === 'send') {
+    if (!Buffer.isBuffer(requestBytes) || !requestBytes.equals(Buffer.from(JSON.stringify(prepared.body)))) {
+      throw new Error('TEMP_AUTH_RETENTION_REQUEST_BUFFER');
+    }
+    const parsed = parseTempAuthResponseJson(requestBytes);
+    if (Object.keys(parsed).length !== 1 || !Object.hasOwn(parsed, 'password') || parsed.password !== seed.resetPassword) {
+      throw new Error('TEMP_AUTH_RETENTION_PASSWORD_FIELDS');
+    }
+    requestFieldNames = ['password'];
+  }
+  let identity = null;
+  let providerCode = null;
+  if (stage === 'response') {
+    if (ordinal === 5 || update) {
+      if (status !== 200 || body?.id !== seed.userId || body?.email !== seed.email ||
+          (update && ['user', 'access_token', 'refresh_token', 'session'].some(key => Object.hasOwn(body, key)))) {
+        throw new Error('TEMP_AUTH_RETENTION_RESPONSE_IDENTITY');
+      }
+      identity = { userId: body.id, email: body.email };
+    } else {
+      assertTempAuthResetRejection(status, body);
+      providerCode = 'session_not_found';
+    }
+  }
+  const record = { version: 1, kind: 'native-' + stage, ordinal, recordedAt, details: {
+    method: prepared.options.method, path: prepared.options.path, userId: seed.userId,
+    credentialClass: prepared.keyKind, tokenDigest: update ? null : digest(sessionBearer), requestFieldNames,
+    replacementProvenance: requestFieldNames ? 'run-owned-reset-password' : null,
+    status: stage === 'response' ? status : null, identity, providerCode } };
+  canonicalSessionResetRecord(record);
+  retain(record);
 }
 
 // The opener receives only headers and the response handler. Native HTTPS is
@@ -292,6 +370,12 @@ export async function sendTempAuthRequest({
         }
         if (settled) return;
         try {
+          if (prepared.retention) {
+            captureTempAuthResetEvidence({ ...prepared.retention, requestBytes: body }, 'send');
+            assertReceiptCurrent?.();
+            assertRequestDeadlines();
+            assertRunRequestNotAborted(signal);
+          }
           outbound.end(body);
         } catch {
           finish('TEMP_AUTH_HTTPS_REQUEST_FAILED');
