@@ -718,6 +718,16 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
       assert.equal(result.dispatchesAdmitted, authWrites);
     } finally { writeFileSync(ackPath, ackBytes); chownSync(s.directory, 1000, 1000); }
   });
+  await t.test('acknowledged installation without authorization remains unused', () => {
+    const count = readdirSync(s.directory).length;
+    const absentEnvelope = join(realpathSync.native(tmpdir()), 'tio-pr62-absent-' + randomUUID() + '.json');
+    const result = spawnSync('runuser', ['-u', 'node', '--', 'node',
+      'experiments/task06i/temp-auth-launcher.mjs', '--live', absentEnvelope],
+    { encoding: 'utf8', timeout: 15_000, env: { PATH: process.env.PATH, HOME: '/home/node' } });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /TEMP_AUTH_ADMISSION_BLOCKED/);
+    assert.equal(readdirSync(s.directory).length, count);
+  });
   const journalsBeforePositive = readdirSync(s.directory).length;
   const complete = run();
   assert.equal(complete.status, 1);
