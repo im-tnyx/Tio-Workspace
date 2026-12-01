@@ -652,7 +652,8 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
   oldReceipt[0] = 'tio-temp-trust-receipt-v1';
   await rejectWith('legacy installation rejection', () => writeFileSync(receiptPath, JSON.stringify(oldReceipt)),
     () => writeFileSync(receiptPath, originalReceipt));
-  await t.test('installation replacement before first Auth dispatch', async () => {
+  for (const replacement of ['before first Auth dispatch', 'during execution']) await t.test(
+    'installation replacement ' + replacement, async () => {
     chownSync(s.directory, 0, 0);
     const native = await loadSocketTestAdmission();
     const scopeStatement = { ...statement, purpose: TEMP_AUTH_OTP_REHEARSAL, runId: 'h4-' + randomUUID() };
@@ -664,8 +665,21 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
     const opened = [];
     const nonemptyWrites = [];
     let authWrites = 0;
+    const replace = () => {
+      const changed = JSON.parse(ackBytes);
+      changed[2] = randomUUID();
+      writeFileSync(ackPath, JSON.stringify(changed));
+    };
     const reply = (options, headers, body) => {
-      if (options.hostname !== 'api.supabase.com') { authWrites++; throw new Error('AUTH_WRITE_FORBIDDEN'); }
+      if (options.hostname !== 'api.supabase.com') {
+        assert.equal(replacement, 'during execution');
+        authWrites++;
+        assert.equal(options.hostname, TEMP_AUTH_PROJECT + '.supabase.co');
+        assert.equal(options.path, '/auth/v1/otp');
+        replace();
+        return { status: 422, payload: JSON.stringify({ code: 'email_provider_disabled',
+          message: 'Login with magic link is disabled' }) };
+      }
       assert.equal(options.method, 'POST');
       assert.match(headers, /^authorization: Bearer localFixtureOnlyEvidence12345678$/im);
       const [projectRef, purpose, runId, phase, email, userId, nonce] = JSON.parse(body).parameters;
@@ -673,9 +687,7 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
       assert.equal(purpose, TEMP_AUTH_OTP_REHEARSAL);
       assert.equal(runId, scopeStatement.runId);
       assert.equal(phase, 'before');
-      const changed = JSON.parse(ackBytes);
-      changed[2] = randomUUID();
-      writeFileSync(ackPath, JSON.stringify(changed));
+      if (replacement === 'before first Auth dispatch') replace();
       return { status: 201, payload: JSON.stringify([{ projectRef, purpose, runId, phase, email, userId,
         nonce, observedAt: Date.now(), authoritative: true, users: 0, foreignUser: false, sessions: false }]) };
     };
@@ -685,11 +697,12 @@ if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem 
           output: io.output, readExecution: () => execution, readInstallation: native.readNativeOwnerTrust,
           installationDigest: hash(ackBytes) }));
       assert.equal(result.status, 'RECOVERY_REQUIRED');
-      assert.deepEqual(opened, ['api.supabase.com']);
+      assert.deepEqual(opened, replacement === 'during execution'
+        ? ['api.supabase.com', TEMP_AUTH_PROJECT + '.supabase.co'] : ['api.supabase.com']);
       assert.ok(nonemptyWrites.length > 0);
-      assert.deepEqual([...new Set(nonemptyWrites)], ['api.supabase.com']);
-      assert.equal(authWrites, 0);
-      assert.equal(result.dispatchesAdmitted, 0);
+      assert.deepEqual([...new Set(nonemptyWrites)], opened);
+      assert.equal(authWrites, replacement === 'during execution' ? 1 : 0);
+      assert.equal(result.dispatchesAdmitted, authWrites);
     } finally { writeFileSync(ackPath, ackBytes); chownSync(s.directory, 1000, 1000); }
   });
   const journalsBeforePositive = readdirSync(s.directory).length;
