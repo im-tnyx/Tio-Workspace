@@ -298,7 +298,8 @@ export async function observeTempAuthResetIdentity(capability, phase, seed, sess
   try {
     const result = run.fixtureFault === null
       ? await readAuthenticatedTempAuthBypassIdentity(evidenceReceipts.issue({ run, scope, startedAt, signal, check }))
-      : observeFixtureResetIdentity(scope, startedAt, run.fixtureFault);
+      : observeFixtureResetIdentity(scope, startedAt, run.fixtureFault, observation =>
+        journal.recordSessionResetRetention(observation));
     check();
     if (performance.now() - startedMonotonic >= identityFreshnessMs ||
         (session && phase !== 'after_delete' && !resetSessionIsCurrent(session))) throw fail('EVIDENCE_DEADLINE');
@@ -313,14 +314,20 @@ export async function observeTempAuthResetIdentity(capability, phase, seed, sess
   }
 }
 
-function observeFixtureResetIdentity(scope, startedAt, fault) {
+function observeFixtureResetIdentity(scope, startedAt, fault, retain) {
   const exactUser = ['before_reset', 'after_reset'].includes(scope.phase);
   const exactSession = scope.phase === 'before_reset';
   const otherSession = scope.phase === 'after_reset' && fault === 'reset-surviving-session';
   const row = { ...scope, authoritative: true, observedAt: startedAt, users: Number(exactUser), exactUser,
     foreignUser: false, sessions: exactSession || otherSession, exactSession, otherSession };
   const bytes = Buffer.from(JSON.stringify([row]));
-  try { return classifyTempAuthResetIdentity(bytes, scope, startedAt, Date.now()); }
+  try {
+    const receivedAt = Date.now();
+    const result = classifyTempAuthResetIdentity(bytes, scope, startedAt, receivedAt);
+    retain?.({ version: 1, kind: 'management', ordinal: TEMP_AUTH_RESET_OBSERVATIONS[scope.phase], recordedAt: receivedAt,
+      details: { scope, startedAt, receivedAt, row, result, observationDigest: hash(JSON.stringify([scope, startedAt, result])) } });
+    return result;
+  }
   finally { bytes.fill(0); }
 }
 
@@ -366,7 +373,9 @@ export function consumeTempAuthBypassEvidenceDispatch(receipt) {
   const { run, scope, startedAt, signal, check } = evidenceReceipts.consume(receipt);
   check();
   return { scope, startedAt, signal, expiresAt: run.expiresAt, monotonicExpiresAt: run.monotonicExpiresAt,
-    check, withKey: operation => useTempAuthOperatorKey(run.keyLease, 'evidence', operation) };
+    check, retain: run.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE
+      ? record => requireOfflineRecoveryJournal(run.journal).recordSessionResetRetention(record) : null,
+    withKey: operation => useTempAuthOperatorKey(run.keyLease, 'evidence', operation) };
 }
 
 function observeFixtureIdentity(scope, startedAt, fault) {
@@ -413,6 +422,8 @@ export function consumeTempAuthLiveDispatch(receipt, mode = 'https') {
   assertReceiptCurrent();
   run.dispatched += 1;
   return { ...entry, keyLease: run.keyLease, expiresAt: run.expiresAt, monotonicExpiresAt: run.monotonicExpiresAt,
+    retain: run.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE
+      ? record => requireOfflineRecoveryJournal(run.journal).recordSessionResetRetention(record) : null,
     assertReceiptCurrent };
 }
 
@@ -431,6 +442,15 @@ async function executeAdmittedRun(raw, trust, options) {
     } });
   const capability = Object.freeze(Object.create(null));
   try {
+    if (state.purpose === TEMP_AUTH_SESSION_RESET_PURPOSE) {
+      const statement = raw.statement;
+      requireOfflineRecoveryJournal(journal).startSessionResetRetention({ version: 1,
+        projectRef: statement.projectRef, purpose: statement.purpose, runId: statement.runId,
+        baseHead: statement.baseHead, reviewedHead: statement.reviewedHead, mergedHead: statement.mergedHead,
+        runtimeDigest: statement.runtimeDigest, tree: statement.tree, authorizationDigest: verified.authorizationDigest,
+        wire: state.fixtureFault === null ? 'hosted' : 'inert' });
+    }
+
     const inputBudget = Math.min(state.expiresAt - Date.now(), state.monotonicExpiresAt - performance.now());
     const passed = inputBudget > 0 && await withTempAuthOperatorKeys(verified.bindings, async keyLease => {
       assertFresh(state);

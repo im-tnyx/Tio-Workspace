@@ -9,7 +9,7 @@ import { assertTempAuthResponse, TEMP_AUTH_ORIGIN, TEMP_AUTH_ORIGINAL_PURPOSE,
   assertTempAuthBypassRejection, assertTempAuthBypassIdentityEvidence,
   assertTempAuthRecoveryHookEvidence } from './temp-auth-pilot-contract.mjs';
 import { assertTempAuthBypassFixtureRequest, assertTempAuthDispatchDeadline, createTempAuthDispatchSequence,
-  dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest, readTempAuthHostedResponse } from './temp-auth-hosted-transport.mjs';
+  dispatchTempAuthHostedRequest, prepareTempAuthHostedRequest, readTempAuthHostedResponse, captureTempAuthResetEvidence } from './temp-auth-hosted-transport.mjs';
 import { consumeTempAuthLiveDispatch, inspectTempAuthLiveRun, issueTempAuthLiveDispatch,
   observeTempAuthBypassIdentity, observeTempAuthResetIdentity } from './temp-auth-live-admission.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
@@ -2419,7 +2419,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
 
   const calls = [];
 
-  async function observePilotResponse(method, url, response, ordinal, signal) {
+  async function observePilotResponse(method, url, response, ordinal, signal, retentionContext = null) {
     const passwordExchange = url === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=password';
     const refreshExchange = url === TEMP_AUTH_ORIGIN + '/auth/v1/token?grant_type=refresh_token';
     const tokenExchange = passwordExchange || refreshExchange;
@@ -2429,6 +2429,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
       (reset && [5, 6, 7, 8].includes(ordinal))
       ? await parseResponseEnvelope(response) : response;
     const body = snapshotJwtRecord(envelope.body);
+    captureTempAuthResetEvidence(retentionContext, 'response', body, response.status);
     assertTempAuthResponse(method, url, { status: response.status, ok: response.ok, body });
     if (tokenExchange && response.status === 200) {
       const token = body?.access_token;
@@ -2566,6 +2567,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
     const runId = RUN_REQUEST_BUDGET_CONTEXT.getStore()?.runId;
     let pilotBody = null;
     let pilotBearer = null;
+    let retentionContext = null;
     if (pilot) {
       if (runId !== pilot.seed.plan.runId || journalForRun(runId)?.handle !== pilot.seed.handle) {
         throw new Error('TEMP_AUTH_TRANSPORT_RUN_MISMATCH');
@@ -2623,7 +2625,14 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
           if (pilot.fixtureFault === null) {
             return observePilotResponse(method, urlStr, await dispatchTempAuthHostedRequest({ authority }), ordinal, signal);
           }
-          consumeTempAuthLiveDispatch(authority, 'inert');
+          const dispatch = consumeTempAuthLiveDispatch(authority, 'inert');
+          if (dispatch.retain) {
+            const prepared = prepareTempAuthHostedRequest(pilot.seed, method, urlStr, ownSchemaMeta(opts, 'body', null), pilot.purpose);
+            retentionContext = { ordinal, seed: pilot.seed, prepared, sessionBearer: pilotBearer, retain: dispatch.retain };
+            const requestBytes = prepared.body ? Buffer.from(JSON.stringify(prepared.body)) : null;
+            try { captureTempAuthResetEvidence({ ...retentionContext, requestBytes }, 'send'); }
+            finally { requestBytes?.fill(0); }
+          }
         }
       }
       let pathname = urlStr;
@@ -2732,7 +2741,7 @@ export function createDeterministicFixtureTransport(rawSpec = {}, scope = null) 
         recordCreation(readObservedStorageCreation(transport, runId, ordinal));
       }
       let response = buildDeterministicResponse(selected);
-      if (pilot) response = await observePilotResponse(method, urlStr, response, ordinal, signal);
+      if (pilot) response = await observePilotResponse(method, urlStr, response, ordinal, signal, retentionContext);
       if (uploadIdentity) publishConditionalEvidence(response, transport, 'conditionalUploadIdentity', uploadIdentity);
       // A declarative absent route cannot override authoritative current provider state.
       // Re-read after awaits so a replacement during DELETE/GET delay is preserved.

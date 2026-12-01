@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,7 +13,7 @@ import { socketScenario } from './temp-auth-management-socket.fixture.mjs';
 import { assertTempAuthBypassFixtureRequest, dispatchTempAuthHostedRequest,
   prepareTempAuthHostedRequest, readAuthenticatedTempAuthBypassIdentity } from './temp-auth-hosted-transport.mjs';
 import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
-import { reopenOfflineRecoveryJournal } from './offline-recovery-journal.mjs';
+import { reopenOfflineRecoveryJournal, inspectSessionResetEvidenceJournal } from './offline-recovery-journal.mjs';
 import {
   createTempAuthDispatchReceiptStore, rehearseTempAuthLiveAdmission, tempAuthLivePayload,
   tempAuthPreflightDigest, verifyTempAuthLiveAuthorization
@@ -188,7 +188,7 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
   const native = await loadSocketTestAdmission();
   await Promise.all(['accepted', 'legacy-error', 'reset-lost', 'wrong-user', 'conflicting-code',
     'surviving-session', 'replayed-evidence', 'session-still-valid', 'expired-jwt', 'expired-at-send',
-    'cancelled-at-send', 'invalid-final-absence'].map(fault => t.test(fault, async t => {
+    'cancelled-at-send', 'invalid-final-absence', 'retention-write-failure', 'retention-response-write-failure'].map(fault => t.test(fault, async t => {
     const s = setup(t, TEMP_AUTH_SESSION_RESET_PURPOSE);
     const envelope = s.authorization({ evidenceDigest });
     const { runId } = envelope.statement;
@@ -203,6 +203,19 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
     const evidencePath = '/v1/projects/' + TEMP_AUTH_PROJECT + '/database/query/read-only';
     let seed;
     let initialPassword;
+    let replacementPassword;
+    let retentionWriteArmed = false;
+    let retentionWriteFailed = false;
+    if (['retention-write-failure', 'retention-response-write-failure'].includes(fault)) {
+      const prepare = DatabaseSync.prototype.prepare;
+      t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+        const statement = prepare.call(this, sql);
+        if (retentionWriteArmed && !retentionWriteFailed && sql.startsWith('UPDATE journal SET')) {
+          return { run() { retentionWriteFailed = true; throw new Error('SYNTHETIC_RETENTION_WRITE_FAILURE'); } };
+        }
+        return statement;
+      });
+    }
     let accessToken;
     let previousObservation;
     let replyError;
@@ -284,6 +297,8 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
       }
       if (index === 6) {
         const submitted = JSON.parse(body);
+        replacementPassword = submitted.password;
+        if (fault === 'retention-response-write-failure') retentionWriteArmed = true;
         assert.deepEqual(Object.keys(submitted), ['password']);
         assert.match(submitted.password, /^[A-Za-z0-9_-]{32}aA1!$/);
         assert.notEqual(submitted.password, initialPassword);
@@ -303,6 +318,7 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
       if (opened.at(-1) !== 'api.supabase.com' && ++authSockets === 6) {
         if (fault === 'expired-at-send') t.mock.method(Date, 'now', () => Date.parse(envelope.statement.expiresAt));
         if (fault === 'cancelled-at-send') controller.abort();
+        if (fault === 'retention-write-failure') retentionWriteArmed = true;
       }
     }
     const result = await socketScenario.run({ opened, nonemptyWrites, reply, beforeSecureConnect }, () =>
@@ -311,9 +327,18 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
     if (replyError) throw replyError;
     const passed = ['accepted', 'legacy-error'].includes(fault);
     assert.equal(authCalls.length, passed || fault === 'invalid-final-absence' ? 10 :
-      { 'expired-jwt': 4, 'expired-at-send': 5, 'cancelled-at-send': 5, 'reset-lost': 6, 'wrong-user': 6,
+      { 'expired-jwt': 4, 'expired-at-send': 5, 'cancelled-at-send': 5, 'retention-write-failure': 5,
+        'retention-response-write-failure': 6, 'reset-lost': 6, 'wrong-user': 6,
         'session-still-valid': 8 }[fault] ?? 7);
-    assert.equal(result.evidenceRequestsAdmitted, phases.length);
+    if (fault.startsWith('retention-')) {
+      // A poisoned journal deliberately refuses an in-process report. Reopen
+      // below to verify exact durable accounting instead of trusting a fallback.
+      assert.equal(result.evidenceRequestsAdmitted, 0);
+      assert.equal(result.consumed, null);
+      assert.equal(result.dispatchesAdmitted, 6);
+    } else {
+      assert.equal(result.evidenceRequestsAdmitted, phases.length);
+    }
     if (fault === 'session-still-valid') assert.equal(result.consumed, 8);
     for (let i = 1; i < sendTimes.length; i++) assert.ok(sendTimes[i] - sendTimes[i - 1] >= 995);
     const journal = reopenOfflineRecoveryJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId });
@@ -333,6 +358,43 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
           [[7, 'session_not_found'], [8, 'session_not_found']]);
       }
     } finally { journal.close(); }
+    const inspection = inspectSessionResetEvidenceJournal({ directory: s.directory, projectRef: TEMP_AUTH_PROJECT, runId });
+    if (passed) {
+      assert.equal(inspection.evidenceStatus, 'COMPLETE_RUNTIME_ATTESTATION');
+      assert.equal(inspection.packet.records.length, 13);
+      const retained = JSON.stringify(inspection.packet);
+      assert.equal(retained.includes(accessToken), false);
+      assert.equal(retained.includes(initialPassword), false);
+      assert.equal(retained.includes(replacementPassword), false);
+      assert.equal(retained.includes(synthetic[0]), false);
+      assert.equal(retained.includes(synthetic[1]), false);
+      assert.equal(retained.includes(evidenceCredential), false);
+      // Explicitly opt-in test-only export contains synthetic metadata and public
+      // verification artifacts. Production code never consults this variable.
+      if (fault === 'accepted' && process.env.TIO_RETENTION_FIXTURE_DIRECTORY) {
+        const destination = join(process.env.TIO_RETENTION_FIXTURE_DIRECTORY, runId);
+        mkdirSync(destination, { recursive: true, mode: 0o700 });
+        writeFileSync(join(destination, 'packet.json'), JSON.stringify(inspection.packet), { mode: 0o600 });
+        writeFileSync(join(destination, 'envelope.json'), JSON.stringify(envelope), { mode: 0o600 });
+        writeFileSync(join(destination, 'public-trust.json'), JSON.stringify(s.trust), { mode: 0o600 });
+        writeFileSync(join(destination, 'execution.json'), JSON.stringify(s.execution), { mode: 0o600 });
+        writeFileSync(join(destination, 'canonical-payload.bin'), tempAuthLivePayload(envelope.statement), { mode: 0o600 });
+        writeFileSync(join(destination, 'signature.bin'), Buffer.from(envelope.signature, 'base64url'), { mode: 0o600 });
+        copyFileSync(join(s.directory, runId + '.sqlite'), join(destination, runId + '.sqlite'));
+        writeFileSync(join(destination, 'provenance.json'), JSON.stringify({ evidenceClass: 'OFFLINE_SYNTHETIC_NATIVE_SOCKET',
+          requestCount: authCalls.length, managementPhases: phases, hostedAuthRequests: 0 }), { mode: 0o600 });
+      }
+    } else {
+      assert.equal(inspection.status, 'RECOVERY_REQUIRED');
+      assert.equal(inspection.evidenceStatus, 'INCOMPLETE');
+      if (fault.startsWith('retention-')) {
+        assert.equal(retentionWriteFailed, true);
+        assert.equal(authCalls.some(call => call.startsWith('DELETE')), false);
+        assert.equal(inspection.packet.records.length, fault === 'retention-write-failure' ? 5 : 6);
+        assert.equal(inspection.packet.journal.attempts.length, 6);
+        assert.equal(inspection.packet.journal.attempts[5].outcome, 'pending');
+      }
+    }
   })));
 });
 

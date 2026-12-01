@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, openSync, closeSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, openSync, closeSync, realpathSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { types } from 'node:util';
 import { assertRecoveryStorageObservation } from './conditional-storage-fixture.mjs';
-import { validateSessionResolutionJournalEvidence } from './session-revocation-evidence.mjs';
+import { validateSessionResolutionJournalEvidence, canonicalSessionResetHeader, parseSessionResetHeader,
+  canonicalSessionResetRecord, parseSessionResetRecord, sessionResetEvidenceDigest,
+  validateSessionResetEvidencePacket } from './session-revocation-evidence.mjs';
 import { TEMP_AUTH_RESET_OBSERVATIONS } from './temp-auth-pilot-contract.mjs';
 import { consumeLiveCleanupResolution, validateLiveAuthDeletion } from './hosted-probe-runner.mjs';
 
@@ -125,18 +127,20 @@ function residuals(state) {
 // budget or provider capability can use them. Sequence is the array index.
 function seedDeletionReplayAllowed(state, key, operation) {
   const seed = state.seeds.get(key);
-  return Boolean(seed?.verified && !seed.cleaned && seed.operation === operation && !state.inventoryKinds.has('auth') &&
+  return Boolean(seed?.verified && !seed.cleaned && seed.operation === operation &&
+    (!state.retentionHeader || state.retentionRecords.length === 12) && !state.inventoryKinds.has('auth') &&
     ![...state.obligations].some(([other, kind]) => kind === 'auth' && other !== key) &&
     !state.attempts.some(a => a.dispatchedAt !== null && !state.resolvedAttempts.has(a.ordinal) &&
       ['seed_create', 'auth_effect', 'auth_delete'].includes(a.kind) &&
       (a.resourceKey !== key || a.outcome !== 'success')));
 }
 
-function replay(events, mode) {
+function replay(events, mode, runId) {
   const state = { attempts: [], absentThrough: 0, lastVerifiedAbsenceOrdinal: 0, ownership: null, terminal: false,
     inventoryKinds: new Set(), obligations: new Map(), reservations: new Map(), resolvedAttempts: new Set(),
     storageResolvedAttempts: new Set(), seeds: new Map(), recovery: false, liveAdmission: null,
-    bypassEvidence: new Map(), sessionResetEvidence: new Map(), sessionResetRejections: new Map() };
+    bypassEvidence: new Map(), sessionResetEvidence: new Map(), sessionResetRejections: new Map(),
+    retentionHeader: null, retentionRecords: [] };
   const invalid = () => { throw fail('INVALID_RECOVERY_TRANSITION'); };
   if (!Array.isArray(events) || events.length > MAX_EVENTS) invalid();
   for (const event of events) {
@@ -150,6 +154,27 @@ function replay(events, mode) {
             !['hosted', 'inert'].includes(first) || typeof second !== 'string' || !/^[a-f0-9]{64}$/.test(second)) invalid();
         state.liveAdmission = { operator: ordinal, wire: first, authorizationDigest: second };
         break;
+      case 'retention_start': {
+        if (event.length !== 2 || state.retentionHeader || !state.liveAdmission || events.indexOf(event) !== 1 || state.attempts.length) invalid();
+        const header = parseSessionResetHeader(ordinal);
+        if (header.runId !== runId || header.authorizationDigest !== state.liveAdmission.authorizationDigest ||
+            header.wire !== state.liveAdmission.wire) invalid();
+        state.retentionHeader = header;
+        break;
+      }
+      case 'session_retention': {
+        if (event.length !== 4 || !state.retentionHeader || state.recovery || ordinal !== state.retentionRecords.length + 1) invalid();
+        const record = parseSessionResetRecord(first);
+        const order = ['management:before_create', 'session:4', 'native-send:5', 'native-response:5',
+          'management:before_reset', 'native-send:6', 'native-response:6', 'native-send:7', 'native-response:7',
+          'management:after_reset', 'native-send:8', 'native-response:8', 'management:after_delete'];
+        const key = record.kind === 'management' ? 'management:' + record.details.scope.phase : record.kind + ':' + record.ordinal;
+        if (key !== order[ordinal - 1] || record.ordinal !== state.attempts.length ||
+            second !== sessionResetEvidenceDigest(state.retentionHeader, record) ||
+            (state.retentionRecords.length && record.recordedAt < state.retentionRecords.at(-1).recordedAt)) invalid();
+        state.retentionRecords.push(record);
+        break;
+      }
       case 'recovery':
         if (event.length !== 1 || state.recovery) invalid();
         state.recovery = true;
@@ -495,6 +520,8 @@ function replay(events, mode) {
         state.lastVerifiedAbsenceOrdinal = ordinal;
         break;
       case 'terminal': {
+        if (state.retentionHeader) validateSessionResetEvidencePacket({ header: state.retentionHeader,
+          records: state.retentionRecords, journal: retentionJournalSummary(state, runId) });
         const pending = residuals(state);
         if (event.length !== 1 || pending.storage.length || pending.other.length || pending.volatileInventory ||
             (state.sessionResetEvidence.size && (state.sessionResetEvidence.get('after_delete')?.outcome !== 'matched' ||
@@ -512,6 +539,15 @@ function replay(events, mode) {
   return state;
 }
 
+function retentionJournalSummary(state, runId) {
+  const pending = residuals(state);
+  return { runId, liveAdmission: state.liveAdmission, attempts: state.attempts,
+    sessionResetEvidence: [...state.sessionResetEvidence].map(([phase, entry]) => ({ phase, ...entry })),
+    sessionResetRejections: [...state.sessionResetRejections].map(([ordinal, entry]) => ({ ordinal, ...entry })),
+    seeds: [...state.seeds.values()].map(seed => ({ userId: seed.userId, cleaned: seed.cleaned, verified: seed.verified })),
+    residual: { storage: pending.storage.length, other: pending.other.length, volatileInventory: pending.volatileInventory } };
+}
+
 function openJournal(rawOptions, creating) {
   const options = recoveryOptions(rawOptions, creating ? ['directory', 'projectRef', 'mode', 'runId', 'liveAdmission'] : ['directory', 'projectRef', 'runId']);
   const runId = creating && !Object.hasOwn(options, 'runId') ? 'h4-' + randomUUID() : options.runId;
@@ -526,7 +562,7 @@ function openJournal(rawOptions, creating) {
   const admission = options.liveAdmission === undefined ? null :
     recoveryOptions(options.liveAdmission, ['operator', 'wire', 'authorizationDigest']);
   const initialEvents = admission === null ? [] : [['live_admission', admission.operator, admission.wire, admission.authorizationDigest]];
-  if (creating) replay(initialEvents, mode);
+  if (creating) replay(initialEvents, mode, runId);
   if (creating) closeSync(openSync(path, 'wx', 0o600));
   else if (!stat(path)) throw fail('RECOVERY_ACCOUNTING_MISSING');
   verifyFiles(path, creating);
@@ -564,7 +600,7 @@ function openJournal(rawOptions, creating) {
       if (!modes.includes(mode)) throw fail('INVALID_RECOVERY_PACING_MODE');
       events = envelope[4];
     }
-    state = replay(events, mode);
+    state = replay(events, mode, runId);
     for (const key of state.seeds.keys()) protectedSeeds.set(key, runId);
     db.exec('COMMIT;'); // In EXCLUSIVE locking mode the connection retains ownership.
     const originalFile = stat(path);
@@ -578,7 +614,7 @@ function openJournal(rawOptions, creating) {
     function append(event) {
       requireUsable();
       const next = [...events, event];
-      const nextState = replay(next, mode);
+      const nextState = replay(next, mode, runId);
       const payload = JSON.stringify([VERSION, RECOVERY_PROJECT, runId, mode, next]);
       // Eight events per remaining request cover reserve/dispatch/outcome,
       // ownership/absence/resolution plus slack. Existing admitted requests
@@ -612,6 +648,8 @@ function openJournal(rawOptions, creating) {
         return {
           projectRef: RECOVERY_PROJECT, runId, mode, consumed: state.attempts.length,
           status: state.terminal ? 'CLEANUP_VERIFIED_SUCCESS' : 'RECOVERY_REQUIRED',
+          ...(state.retentionHeader ? { sessionResetRetention: { header: state.retentionHeader,
+            records: state.retentionRecords, journal: retentionJournalSummary(state, runId) } } : {}),
           ...(state.liveAdmission ? { liveAdmission: { ...state.liveAdmission } } : {}),
           ...(state.bypassEvidence.size ? { bypassEvidence: [...state.bypassEvidence].map(([phase, entry]) =>
             ({ phase, ...entry })) } : {}),
@@ -640,7 +678,7 @@ function openJournal(rawOptions, creating) {
       }
     });
     const internal = Object.freeze({
-      get state() { requireUsable(); return replay(events, mode); },
+      get state() { requireUsable(); return replay(events, mode, runId); },
       handle, mode,
       enterRequest() { requireUsable(); leases++; },
       leaveRequest() { leases--; },
@@ -648,6 +686,16 @@ function openJournal(rawOptions, creating) {
         requireUsable();
         append(['bypass_evidence', phase, time, outcome,
           ...(observation ? [observation.users, observation.foreignUser, observation.sessions] : [])]);
+      },
+      startSessionResetRetention(header) {
+        requireUsable();
+        append(['retention_start', canonicalSessionResetHeader(header)]);
+      },
+      recordSessionResetRetention(record) {
+        requireUsable();
+        if (!state.retentionHeader) throw fail('SESSION_RETENTION_NOT_ADMITTED');
+        append(['session_retention', state.retentionRecords.length + 1, canonicalSessionResetRecord(record),
+          sessionResetEvidenceDigest(state.retentionHeader, record)]);
       },
       recordSessionResetEvidence(phase, time, outcome, seedKey, sessionKey, digest = null) {
         requireUsable();
@@ -804,6 +852,45 @@ export function createOfflineRecoveryJournal(options) {
 
 export function reopenOfflineRecoveryJournal(options) {
   return openJournal(options, false);
+}
+
+// Read-only evidence reconstruction never appends recovery markers or upgrades
+// historical journals. Only the original replayed state supplies the proof DTO.
+export function inspectSessionResetEvidenceJournal(rawOptions) {
+  const options = recoveryOptions(rawOptions, ['directory', 'projectRef', 'runId']);
+  if (options.projectRef !== RECOVERY_PROJECT || typeof options.runId !== 'string' || !runPattern.test(options.runId)) {
+    throw fail('INVALID_RECOVERY_OPTIONS');
+  }
+  const path = join(directoryPath(options.directory), options.runId + '.sqlite');
+  verifyFiles(path, false);
+  const { DatabaseSync } = require('node:sqlite');
+  const db = new DatabaseSync(path, { readOnly: true, allowExtension: false });
+  try {
+    db.exec('PRAGMA trusted_schema = OFF;');
+    const schema = db.prepare('SELECT type, name, sql FROM sqlite_schema').all();
+    if (db.prepare('PRAGMA integrity_check(1)').get().integrity_check !== 'ok' || schema.length !== 1 ||
+        schema[0].type !== 'table' || schema[0].name !== 'journal' || schema[0].sql !== SCHEMA) {
+      throw fail('INVALID_RECOVERY_SCHEMA');
+    }
+    const rows = db.prepare('SELECT id, payload, digest FROM journal LIMIT 2').all();
+    const row = rows[0];
+    if (rows.length !== 1 || row.id !== 1 || typeof row.payload !== 'string' ||
+        Buffer.byteLength(row.payload) > MAX_PAYLOAD_BYTES || digest(row.payload) !== row.digest) {
+      throw fail('CORRUPT_RECOVERY_JOURNAL');
+    }
+    const envelope = JSON.parse(row.payload);
+    if (!Array.isArray(envelope) || envelope.length !== 5 || JSON.stringify(envelope) !== row.payload ||
+        envelope[0] !== VERSION || envelope[1] !== options.projectRef || envelope[2] !== options.runId ||
+        !modes.includes(envelope[3])) throw fail('CORRUPT_RECOVERY_JOURNAL');
+    const state = replay(envelope[4], envelope[3], options.runId);
+    const journal = retentionJournalSummary(state, options.runId);
+    const packet = state.retentionHeader ? { header: state.retentionHeader, records: state.retentionRecords, journal } : null;
+    const validation = state.terminal && packet ? validateSessionResetEvidencePacket(packet) : null;
+    return { runId: options.runId, journalSha256: digest(readFileSync(path)),
+      status: state.terminal ? 'CLEANUP_VERIFIED_SUCCESS' : 'RECOVERY_REQUIRED',
+      evidenceStatus: validation ? 'COMPLETE_RUNTIME_ATTESTATION' : packet ? 'INCOMPLETE' : 'LEGACY_EVIDENCE_INSUFFICIENT',
+      packet, validation };
+  } finally { db.close(); }
 }
 
 export function requireOfflineRecoveryJournal(handle) {
