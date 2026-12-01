@@ -16,7 +16,7 @@ import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
 import { reopenOfflineRecoveryJournal, inspectSessionResetEvidenceJournal } from './offline-recovery-journal.mjs';
 import {
   createTempAuthDispatchReceiptStore, rehearseTempAuthLiveAdmission, tempAuthLivePayload, verifySessionResetRetainedAuthorization,
-  tempAuthPreflightDigest, verifyTempAuthLiveAuthorization
+  tempAuthPreflightDigest, verifyTempAuthLiveAuthorization, verifyTempAuthTrustInstallation
 } from './temp-auth-live-admission.mjs';
 import { TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE, TEMP_AUTH_SESSION_RESET_PURPOSE, tempAuthRequestPlan,
   TEMP_AUTH_OTP_REHEARSAL, TEMP_AUTH_SIGNUP_REHEARSAL, TEMP_AUTH_RECOVERY_REHEARSAL,
@@ -188,9 +188,14 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
   const native = await loadSocketTestAdmission();
   await Promise.all(['accepted', 'legacy-error', 'creation-201', 'deletion-204', 'reset-lost', 'wrong-user', 'conflicting-code',
     'surviving-session', 'replayed-evidence', 'session-still-valid', 'expired-jwt', 'expired-at-send',
-    'cancelled-at-send', 'invalid-final-absence', 'retention-write-failure', 'retention-response-write-failure'].map(fault => t.test(fault, async t => {
+    'cancelled-at-send', 'installation-changed-after-five', 'invalid-final-absence',
+    'retention-write-failure', 'retention-response-write-failure'].map(fault => t.test(fault, async t => {
     const s = setup(t, TEMP_AUTH_SESSION_RESET_PURPOSE);
-    const envelope = s.authorization({ evidenceDigest });
+    const installationDigest = ['accepted', 'installation-changed-after-five'].includes(fault)
+      ? hash('synthetic-acknowledged-installation') : null;
+    let observedInstallationDigest = installationDigest;
+    const envelope = s.authorization({ evidenceDigest,
+      ...(installationDigest === null ? {} : { installationDigest }) });
     const { runId } = envelope.statement;
     // Save the synthetic trust/runtime anchor outside packet directories at
     // fixture setup, before any socket response or retention packet exists.
@@ -325,6 +330,9 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
           error_code: 'session_not_found', msg: 'Session from session_id claim in JWT does not exist'
         });
       }
+      if (index === 5 && fault === 'installation-changed-after-five') {
+        observedInstallationDigest = hash('synthetic-replaced-installation');
+      }
       if (index === 2 && fault === 'creation-201') return json(201, seed);
       if (index === 9 && fault === 'deletion-204') return { status: 204, payload: '' };
       return json(200, index === 9 ? {} : seed);
@@ -338,11 +346,13 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
     }
     const result = await socketScenario.run({ opened, nonemptyWrites, reply, beforeSecureConnect }, () =>
       native.executeAdmittedRun(envelope, s.trust, { fixtureFault: null, input: io.input, output: io.output,
-        readExecution: () => s.execution }));
+        readExecution: () => s.execution, ...(installationDigest === null ? {} : {
+          installationDigest, readInstallation: () => ({ installationDigest: observedInstallationDigest }) }) }));
     if (replyError) throw replyError;
     const passed = ['accepted', 'legacy-error', 'creation-201', 'deletion-204'].includes(fault);
     assert.equal(authCalls.length, passed || fault === 'invalid-final-absence' ? 10 :
-      { 'expired-jwt': 4, 'expired-at-send': 5, 'cancelled-at-send': 5, 'retention-write-failure': 5,
+      { 'expired-jwt': 4, 'expired-at-send': 5, 'cancelled-at-send': 5,
+        'installation-changed-after-five': 5, 'retention-write-failure': 5,
         'retention-response-write-failure': 6, 'reset-lost': 6, 'wrong-user': 6,
         'session-still-valid': 8 }[fault] ?? 7);
     if (fault.startsWith('retention-')) {
@@ -378,8 +388,13 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
       assert.equal(inspection.evidenceStatus, 'COMPLETE_RUNTIME_ATTESTATION');
       assert.equal(inspection.packet.records.length, 13);
       const acceptance = verifySessionResetRetainedAuthorization({ inspection, envelope, trustedTrust: s.trust,
-        trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedExecution: s.execution, expectedWire: 'hosted' });
+        trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedExecution: s.execution, expectedWire: 'hosted',
+        ...(installationDigest === null ? {} : { trustedInstallationDigest: installationDigest }) });
       assert.equal(acceptance.status, 'SIGNED_RUNTIME_ATTESTATION_VERIFIED');
+      if (installationDigest !== null) assert.throws(() => verifySessionResetRetainedAuthorization({
+        inspection, envelope, trustedTrust: s.trust, trustedOwnerKeySha256: s.trust.ownerKeySha256,
+        trustedExecution: s.execution, expectedWire: 'hosted'
+      }), /RETAINED_AUTHORIZATION_SCOPE/);
       const retained = JSON.stringify(inspection.packet);
       assert.equal(retained.includes(accessToken), false);
       assert.equal(retained.includes(initialPassword), false);
@@ -493,6 +508,80 @@ function tty(values = synthetic) {
   } };
   return { input, output, transcript };
 }
+
+function installationFixture(trust) {
+  const trustBytes = Buffer.from(JSON.stringify(trust));
+  const identity = { dev: '101', ino: '202' };
+  const transactionId = randomUUID();
+  const tail = [TEMP_AUTH_PROJECT, trust.ownerKeySha256, trust.operator, trust.journalDirectory,
+    trust.baseHead, trust.reviewedHead, trust.mergedHead, trust.tree, trust.runtimeDigest];
+  const receipt = ['tio-temp-trust-receipt-v2', transactionId, hash(trustBytes), hash('proposal'),
+    hash('manifest'), identity.dev, identity.ino, ...tail];
+  const receiptBytes = Buffer.from(JSON.stringify(receipt));
+  const acknowledgement = ['tio-temp-trust-install-v2', transactionId, randomUUID(),
+    hash(trustBytes), hash(receiptBytes), identity.dev, identity.ino, ...tail];
+  const acknowledgementBytes = Buffer.from(JSON.stringify(acknowledgement));
+  return { trustBytes, receiptBytes, acknowledgementBytes, identity, receipt, acknowledgement,
+    digest: hash(acknowledgementBytes) };
+}
+
+test('LIVE installation requires exact root-file identity and canonical acknowledged binding', t => {
+  const s = setup(t);
+  const trust = { ...s.trust, journalDirectory: '/gate3b/journal' };
+  const fixture = installationFixture(trust);
+  const verify = (trustBytes = fixture.trustBytes, receiptBytes = fixture.receiptBytes,
+    acknowledgementBytes = fixture.acknowledgementBytes, identity = fixture.identity) =>
+    verifyTempAuthTrustInstallation(trustBytes, receiptBytes, acknowledgementBytes, identity);
+  assert.equal(verify().installationDigest, fixture.digest);
+  assert.equal(verify().transactionId, fixture.receipt[1]);
+  assert.throws(() => verify(fixture.trustBytes, null), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes, null), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.concat([fixture.acknowledgementBytes, Buffer.from('\n')])), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.from(JSON.stringify([...fixture.acknowledgement.slice(0, -1), '0'.repeat(64)]))),
+  /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.from(JSON.stringify([...fixture.acknowledgement.slice(0, 2), 'not-a-uuid',
+      ...fixture.acknowledgement.slice(3)]))), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.from(JSON.stringify(['tio-temp-trust-install-v2', randomUUID(),
+      ...fixture.acknowledgement.slice(2)]))), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.from(JSON.stringify([...fixture.acknowledgement.slice(0, 4), '0'.repeat(64),
+      ...fixture.acknowledgement.slice(5)]))), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes, fixture.acknowledgementBytes,
+    { dev: fixture.identity.dev, ino: '203' }), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(Buffer.from(JSON.stringify({ ...trust, runtimeDigest: '0'.repeat(64) }))),
+    /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(Buffer.from(JSON.stringify({ ...trust, ownerKeySha256: '0'.repeat(64) }))),
+    /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes,
+    Buffer.from(JSON.stringify([...fixture.receipt.slice(0, 3), '0'.repeat(64), ...fixture.receipt.slice(4)]))),
+  /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes,
+    Buffer.from(JSON.stringify([...fixture.receipt.slice(0, 5), '102', ...fixture.receipt.slice(6)]))),
+  /INSTALLATION_INCOMPLETE/);
+});
+
+test('native signed scope binds the exact installation and legacy scope cannot meet it', t => {
+  const s = setup(t, TEMP_AUTH_SESSION_RESET_PURPOSE);
+  const fixture = installationFixture(s.trust);
+  const v2 = s.authorization({ evidenceDigest, installationDigest: fixture.digest });
+  const verify = (envelope, required = fixture.digest) =>
+    verifyTempAuthLiveAuthorization(envelope, s.trust, s.execution, s.now, required);
+  assert.equal(verify(v2).installationDigest, fixture.digest);
+  assert.throws(() => verify(s.authorization({ evidenceDigest })), /AUTHORIZATION_SCOPE/);
+  assert.throws(() => verify(s.authorization({ evidenceDigest, installationDigest: '0'.repeat(64) })),
+    /AUTHORIZATION_SCOPE/);
+  assert.throws(() => verify({ ...v2, statement: { ...v2.statement, installationDigest: '0'.repeat(64) } }),
+    /AUTHORIZATION_SCOPE|OWNER_SIGNATURE/);
+  assert.throws(() => verify(v2, hash('foreign-install')), /AUTHORIZATION_SCOPE/);
+  assert.equal(verifyTempAuthLiveAuthorization(s.authorization({ evidenceDigest }),
+    s.trust, s.execution, s.now).installationDigest, null);
+  assert.throws(() => verifyTempAuthLiveAuthorization(s.authorization({ evidenceDigest,
+    installationDigest: 'invalid' }), s.trust, s.execution, s.now), /AUTHORIZATION_SCOPE/);
+});
 
 if (['--gate3a-crash-fixture', '--hook02-crash-fixture', '--bypass-crash-fixture', '--session-reset-crash-fixture',
   '--bypass-evidence-crash-fixture'].includes(process.argv[2])) {
