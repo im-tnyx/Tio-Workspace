@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
-import { closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, constants } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, constants } from 'node:fs';
 import { userInfo } from 'node:os';
 import { types as utilTypes } from 'node:util';
 import { validateSessionResetEvidencePacket } from './session-revocation-evidence.mjs';
@@ -20,9 +20,13 @@ import { readAuthenticatedTempAuthBypassIdentity } from './temp-auth-hosted-tran
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const ownerTrustPath = '/etc/tio-workspace/temp-auth-live-trust.json';
+const installationReceiptPath = '/etc/tio-workspace/temp-auth-install-receipt.json';
+const installationAcknowledgementPath = '/etc/tio-workspace/temp-auth-install-ack.json';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const sha40 = /^[a-f0-9]{40}$/;
 const sha64 = /^[a-f0-9]{64}$/;
+const uuidV4 = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const unsignedDecimal = /^(?:0|[1-9][0-9]*)$/;
 const runIdPattern = /^h4-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const historical = new Set([
   '91e16b73cec9829e04cdac3cb0155b926f549737', '38f1f697dad9026c7d5a588376bddfe503a21477a7833c582c60575be943f6a4',
@@ -38,6 +42,8 @@ const statementFields = ['projectRef', 'purpose', 'operator', 'runId', 'baseHead
   'runtimeDigest', 'tree', 'journalDirectoryDigest', 'issuedAt', 'expiresAt', 'preflightAt', 'preflightDigest',
   'publishableDigest', 'secretDigest'];
 const evidenceStatementFields = [...statementFields, 'evidenceDigest'];
+const installedStatementFields = [...statementFields, 'installationDigest'];
+const installedEvidenceStatementFields = [...evidenceStatementFields, 'installationDigest'];
 const identityFreshnessMs = 10_000;
 const config = Object.freeze({
   disable_signup: true, external_email_magic_link_disabled: true, jwt_exp: 300,
@@ -91,7 +97,10 @@ export function tempAuthLivePayload(rawStatement) {
 }
 
 function payloadFields(raw) {
-  return raw && Object.hasOwn(raw, 'evidenceDigest') ? evidenceStatementFields : statementFields;
+  const evidence = raw && Object.hasOwn(raw, 'evidenceDigest');
+  const installed = raw && Object.hasOwn(raw, 'installationDigest');
+  return installed ? (evidence ? installedEvidenceStatementFields : installedStatementFields)
+    : (evidence ? evidenceStatementFields : statementFields);
 }
 export function tempAuthPreflightDigest(raw) {
   const keys = ['projectRef', 'observedAt', 'catalogEvidenceDigest', 'authConfig'];
@@ -104,8 +113,8 @@ export function tempAuthPreflightDigest(raw) {
     Object.keys(config).map(key => settings[key])]));
 }
 
-export function verifyTempAuthLiveAuthorization(raw, rawTrust, observed, now) {
-  return verifyAuthorization(raw, rawTrust, observed, now, false);
+export function verifyTempAuthLiveAuthorization(raw, rawTrust, observed, now, requiredInstallationDigest = null) {
+  return verifyAuthorization(raw, rawTrust, observed, now, false, requiredInstallationDigest);
 }
 
 /**
@@ -114,8 +123,10 @@ export function verifyTempAuthLiveAuthorization(raw, rawTrust, observed, now) {
  * never an implicit trust anchor. This function grants no live capability.
  */
 export function verifySessionResetRetainedAuthorization(rawOptions) {
-  const options = exact(rawOptions, ['inspection', 'envelope', 'trustedTrust',
-    'trustedOwnerKeySha256', 'trustedExecution', 'expectedWire']);
+  const optionFields = ['inspection', 'envelope', 'trustedTrust',
+    'trustedOwnerKeySha256', 'trustedExecution', 'expectedWire'];
+  const options = exact(rawOptions, Object.hasOwn(rawOptions ?? {}, 'trustedInstallationDigest')
+    ? [...optionFields, 'trustedInstallationDigest'] : optionFields);
   const rawInspection = options.inspection;
   if (!rawInspection || typeof rawInspection !== 'object' || utilTypes.isProxy(rawInspection) ||
       Array.isArray(rawInspection)) throw fail('RETAINED_INSPECTION');
@@ -132,7 +143,14 @@ export function verifySessionResetRetainedAuthorization(rawOptions) {
   const consistency = validateSessionResetEvidencePacket(packet);
   const { header, records, journal } = packet;
   const envelope = exact(options.envelope, ['statement', 'signature', 'preflight']);
-  const statement = exact(envelope.statement, evidenceStatementFields);
+  const statement = exact(envelope.statement, payloadFields(envelope.statement));
+  const pinned = Object.hasOwn(options, 'trustedInstallationDigest');
+  const bound = Object.hasOwn(statement, 'installationDigest');
+  if (!Object.hasOwn(statement, 'evidenceDigest') || pinned !== bound ||
+      (pinned && (!sha64.test(options.trustedInstallationDigest) ||
+        options.trustedInstallationDigest !== statement.installationDigest))) {
+    throw fail('RETAINED_AUTHORIZATION_SCOPE');
+  }
   const trust = exact(options.trustedTrust, trustFields);
   const execution = exact(options.trustedExecution, ['operator', 'head', 'digest',
     'reviewedTree', 'mergedTree', 'mergeParent']);
@@ -174,12 +192,13 @@ export function verifySessionResetRetainedAuthorization(rawOptions) {
     packetDigest: consistency.packetDigest, firstExecutionAt, lastExecutionAt });
 }
 
-function verifyAuthorization(raw, rawTrust, observed, now, allowInertBypass) {
+function verifyAuthorization(raw, rawTrust, observed, now, allowInertBypass, requiredInstallationDigest) {
   const trust = exact(rawTrust, trustFields);
   const { statement: rawStatement, signature, preflight } = exact(raw, ['statement', 'signature', 'preflight']);
   const payload = tempAuthLivePayload(rawStatement);
   const s = exact(rawStatement, payloadFields(rawStatement));
   const independentEvidence = Object.hasOwn(s, 'evidenceDigest');
+  const installed = Object.hasOwn(s, 'installationDigest');
   const requiredDigests = [s.publishableDigest, s.secretDigest];
   if (independentEvidence) requiredDigests.push(s.evidenceDigest);
   const issued = utc(s.issuedAt);
@@ -192,7 +211,10 @@ function verifyAuthorization(raw, rawTrust, observed, now, allowInertBypass) {
       !runIdPattern.test(s.runId) || !/^[A-Za-z0-9_.-]{1,80}$/.test(s.operator) ||
       s.operator !== trust.operator || s.operator !== observed.operator ||
       ![s.reviewedHead, s.mergedHead, s.baseHead, s.tree].every(value => sha40.test(value)) ||
-      ![s.runtimeDigest, ...requiredDigests].every(value => sha64.test(value)) ||
+      ![s.runtimeDigest, ...requiredDigests, ...(installed ? [s.installationDigest] : [])]
+        .every(value => sha64.test(value)) ||
+      (requiredInstallationDigest !== null &&
+        (!installed || s.installationDigest !== requiredInstallationDigest)) ||
       [s.reviewedHead, s.mergedHead, s.runtimeDigest].some(value => historical.has(value)) ||
       s.reviewedHead === s.mergedHead || new Set(requiredDigests).size !== requiredDigests.length ||
       ['baseHead', 'reviewedHead', 'mergedHead', 'runtimeDigest', 'tree'].some(field => s[field] !== trust[field]) ||
@@ -211,6 +233,7 @@ function verifyAuthorization(raw, rawTrust, observed, now, allowInertBypass) {
   return Object.freeze({ runId: s.runId, purpose: s.purpose, operator: s.operator,
     expiresAt: Math.min(expiresAt, observedAt + 5 * 60_000),
     authorizationDigest: hash(payload), independentEvidence,
+    installationDigest: installed ? s.installationDigest : null,
     bindings: Object.freeze({ publishable: s.publishableDigest, secret: s.secretDigest,
       ...(independentEvidence ? { evidence: s.evidenceDigest } : {}) }) });
 }
@@ -253,17 +276,112 @@ function readLocalDocument(path, ownerUid, forbiddenMode) {
   }
 }
 
+function canonicalInstallationArray(bytes, tag) {
+  if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > 2048) throw fail('INSTALLATION_INCOMPLETE');
+  let fields;
+  try { fields = JSON.parse(bytes.toString('utf8')); } catch { throw fail('INSTALLATION_INCOMPLETE'); }
+  if (!Array.isArray(fields) || fields.length !== 16 || fields[0] !== tag ||
+      fields.some(value => typeof value !== 'string' || value.length > 256) ||
+      !Buffer.from(JSON.stringify(fields)).equals(bytes)) throw fail('INSTALLATION_INCOMPLETE');
+  return fields;
+}
+
+/** Checks canonical public installation evidence; it does not grant LIVE capability. */
+export function verifyTempAuthTrustInstallation(trustBytes, receiptBytes, acknowledgementBytes, rawIdentity) {
+  if (!Buffer.isBuffer(trustBytes) || trustBytes.length === 0 || trustBytes.length > 8192) {
+    throw fail('INSTALLATION_INCOMPLETE');
+  }
+  const trust = exact(parseTempAuthResponseJson(trustBytes), trustFields);
+  const identity = exact(rawIdentity, ['dev', 'ino']);
+  if (!unsignedDecimal.test(identity.dev) || !unsignedDecimal.test(identity.ino) ||
+      !sha64.test(trust.ownerKeySha256) || !sha64.test(trust.runtimeDigest) ||
+      ![trust.baseHead, trust.reviewedHead, trust.mergedHead, trust.tree].every(value => sha40.test(value)) ||
+      typeof trust.ownerPublicKey !== 'string' || trust.ownerPublicKey.length > 256 ||
+      typeof trust.journalDirectory !== 'string' || !trust.journalDirectory.startsWith('/') ||
+      typeof trust.operator !== 'string' || !/^[A-Za-z0-9_.-]{1,80}$/.test(trust.operator)) {
+    throw fail('INSTALLATION_INCOMPLETE');
+  }
+  let ownerKey;
+  try { ownerKey = createPublicKey(trust.ownerPublicKey); } catch { throw fail('INSTALLATION_INCOMPLETE'); }
+  if (ownerKey.asymmetricKeyType !== 'ed25519' ||
+      hash(ownerKey.export({ format: 'der', type: 'spki' })) !== trust.ownerKeySha256) {
+    throw fail('INSTALLATION_INCOMPLETE');
+  }
+  const receipt = canonicalInstallationArray(receiptBytes, 'tio-temp-trust-receipt-v2');
+  const acknowledgement = canonicalInstallationArray(acknowledgementBytes, 'tio-temp-trust-install-v2');
+  const trustSha256 = hash(trustBytes);
+  const tail = [TEMP_AUTH_PROJECT, trust.ownerKeySha256, trust.operator, trust.journalDirectory,
+    trust.baseHead, trust.reviewedHead, trust.mergedHead, trust.tree, trust.runtimeDigest];
+  if (!uuidV4.test(receipt[1]) || !uuidV4.test(acknowledgement[2]) ||
+      ![receipt[2], receipt[3], receipt[4], acknowledgement[3], acknowledgement[4]].every(value => sha64.test(value)) ||
+      ![receipt[5], receipt[6], acknowledgement[5], acknowledgement[6]].every(value => unsignedDecimal.test(value)) ||
+      receipt[2] !== trustSha256 || receipt[5] !== identity.dev || receipt[6] !== identity.ino ||
+      receipt.slice(7).some((value, index) => value !== tail[index]) ||
+      acknowledgement[1] !== receipt[1] || acknowledgement[3] !== trustSha256 ||
+      acknowledgement[4] !== hash(receiptBytes) ||
+      acknowledgement[5] !== identity.dev || acknowledgement[6] !== identity.ino ||
+      acknowledgement.slice(7).some((value, index) => value !== tail[index])) {
+    throw fail('INSTALLATION_INCOMPLETE');
+  }
+  return Object.freeze({ trust, installationDigest: hash(acknowledgementBytes),
+    transactionId: receipt[1], receiptDigest: hash(receiptBytes) });
+}
+
+function readPinnedRootFile(path, maxBytes) {
+  if (realpathSync.native(path) !== path) throw fail('INSTALLATION_INCOMPLETE');
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const bytes = Buffer.alloc(maxBytes + 1);
+  try {
+    const before = fstatSync(fd, { bigint: true });
+    if (!before.isFile() || before.uid !== 0n || before.gid !== 0n || before.nlink !== 1n ||
+        (before.mode & 0o777n) !== 0o644n || before.size < 1n || before.size > BigInt(maxBytes)) {
+      throw fail('INSTALLATION_INCOMPLETE');
+    }
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (count === 0) break;
+      length += count;
+    }
+    const after = fstatSync(fd, { bigint: true });
+    if (BigInt(length) !== before.size || before.dev !== after.dev || before.ino !== after.ino ||
+        before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
+      throw fail('INSTALLATION_INCOMPLETE');
+    }
+    return { bytes: Buffer.from(bytes.subarray(0, length)), identity: {
+      dev: before.dev.toString(), ino: before.ino.toString() } };
+  } finally {
+    bytes.fill(0);
+    closeSync(fd);
+  }
+}
+
 function readOwnerTrust() {
   for (let path = dirname(ownerTrustPath); ; path = dirname(path)) {
     const stat = lstatSync(path);
     if (!stat.isDirectory() || stat.uid !== 0 || (stat.mode & 0o022) !== 0) throw fail('INDEPENDENT_TRUST_REQUIRED');
     if (dirname(path) === path) break;
   }
-  return exact(readLocalDocument(ownerTrustPath, 0, 0o022), trustFields);
+  const expected = ['temp-auth-install-ack.json', 'temp-auth-install-receipt.json',
+    'temp-auth-live-trust.json'];
+  if (JSON.stringify(readdirSync(dirname(ownerTrustPath)).sort()) !== JSON.stringify(expected)) {
+    throw fail('INSTALLATION_INCOMPLETE');
+  }
+  const trustFile = readPinnedRootFile(ownerTrustPath, 8192);
+  const receiptFile = readPinnedRootFile(installationReceiptPath, 2048);
+  const acknowledgementFile = readPinnedRootFile(installationAcknowledgementPath, 2048);
+  const installation = verifyTempAuthTrustInstallation(trustFile.bytes, receiptFile.bytes,
+    acknowledgementFile.bytes, trustFile.identity);
+  if (JSON.stringify(readdirSync(dirname(ownerTrustPath)).sort()) !== JSON.stringify(expected)) {
+    throw fail('INSTALLATION_INCOMPLETE');
+  }
+  return installation;
 }
 
 function assertFresh(run) {
   if (Date.now() >= run.expiresAt || performance.now() >= run.monotonicExpiresAt) throw fail('DEADLINE');
+  if (run.installationDigest !== null &&
+      run.readInstallation().installationDigest !== run.installationDigest) throw fail('INSTALLATION_CHANGED');
   const observed = run.readExecution();
   if (observed.head !== run.trust.mergedHead || observed.digest !== run.trust.runtimeDigest ||
       observed.mergedTree !== run.trust.tree || observed.reviewedTree !== run.trust.tree ||
@@ -498,8 +616,12 @@ export function consumeTempAuthLiveDispatch(receipt, mode = 'https') {
 async function executeAdmittedRun(raw, trust, options) {
   const now = Date.now();
   const monotonic = performance.now();
-  const verified = verifyAuthorization(raw, trust, options.readExecution(), now, options.fixtureFault !== null);
-  const state = { ...verified, trust, readExecution: options.readExecution, fixtureFault: options.fixtureFault,
+  const requiredInstallationDigest = options.installationDigest ?? null;
+  const verified = verifyAuthorization(raw, trust, options.readExecution(), now,
+    options.fixtureFault !== null, requiredInstallationDigest);
+  const state = { ...verified, installationDigest: requiredInstallationDigest,
+    trust, readExecution: options.readExecution, fixtureFault: options.fixtureFault,
+    readInstallation: options.readInstallation ?? null,
     monotonicExpiresAt: monotonic + (verified.expiresAt - now), lastOrdinal: 0, dispatched: 0 };
   assertFresh(state);
   // Exclusive creation consumes the signed run ID before asking for secrets.
@@ -555,9 +677,12 @@ export async function launchTempAuthLiveRun(authorizationPath) {
   if (process.platform !== 'linux' || process.getuid() === 0 || process.execArgv.length !== 0 || Object.keys(process.env).some(
     name => /^(?:GIT_|NODE_|SSL_CERT_)/.test(name) || name === 'SSLKEYLOGFILE'
   )) throw fail('INDEPENDENT_TRUST_REQUIRED');
-  const trust = readOwnerTrust();
+  const installation = readOwnerTrust();
   const raw = readLocalDocument(authorizationPath, process.getuid(), 0o077);
-  return executeAdmittedRun(raw, trust, { readExecution: () => currentExecution(trust), fixtureFault: null });
+  return executeAdmittedRun(raw, installation.trust, {
+    readExecution: () => currentExecution(installation.trust), readInstallation: readOwnerTrust,
+    installationDigest: installation.installationDigest, fixtureFault: null
+  });
 }
 
 /** Runs the same admission and journal against a built-in fixture. Its

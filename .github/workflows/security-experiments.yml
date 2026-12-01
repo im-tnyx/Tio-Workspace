@@ -23,7 +23,7 @@ jobs:
   test:
     name: Task 06I Security Contract Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
 
     steps:
       - name: Checkout code
@@ -38,3 +38,49 @@ jobs:
 
       - name: Run Task 06I security tests
         run: node --test experiments/task06i/*.test.mjs
+
+  pinned-linux:
+    if: github.event_name == 'pull_request'
+    name: Task 06I Pinned Linux Contract Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify disposable Docker executor
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ github.event.pull_request.head.sha }}'
+          docker info --format '{{.ServerVersion}}'
+          docker pull node@sha256:14078204b6bb268c107ceff6d3c43f45a888105e5c2b18b14c32b3409d93a1b0
+          docker run --rm --network none node@sha256:14078204b6bb268c107ceff6d3c43f45a888105e5c2b18b14c32b3409d93a1b0 node --version | grep -Fx 'v24.22.0'
+      - name: Run pinned non-root offline suite
+        run: |
+          set -euo pipefail
+          volume="tio-pr62-${{ github.run_id }}-${{ github.run_attempt }}"
+          image='node@sha256:14078204b6bb268c107ceff6d3c43f45a888105e5c2b18b14c32b3409d93a1b0'
+          docker volume create "$volume" >/dev/null
+          trap 'docker volume rm "$volume" >/dev/null' EXIT
+          docker run --rm --network none --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/source,readonly" \
+            --mount "type=volume,src=$volume,dst=/work" "$image" \
+            sh -eu -c 'cp -R /source/. /work/ && reviewed=$(printf "%s\n" synthetic-reviewed-tree | git -C /work -c user.name=Synthetic -c user.email=synthetic@proof.invalid commit-tree "HEAD^{tree}" -p "HEAD^") && git -C /work update-ref refs/pr62/synthetic-reviewed "$reviewed" && chown -R node:node /work'
+          docker run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN \
+            --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add FOWNER \
+            --security-opt no-new-privileges --workdir /work \
+            --mount "type=volume,src=$volume,dst=/work,readonly" \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 \
+            --tmpfs /root:rw,nosuid,nodev,uid=0,gid=0,mode=700 \
+            --tmpfs /etc/tio-workspace:rw,nosuid,nodev,uid=0,gid=0,mode=755 \
+            --tmpfs /home/node:rw,nosuid,nodev,uid=1000,gid=1000,mode=700 \
+            -e TIO_PR62_FILESYSTEM=1 "$image" sh -eu -c \
+            'git config --global --add safe.directory /work; node --test --test-name-pattern="PR62 native Linux filesystem admission" experiments/task06i/temp-auth-live-admission.test.mjs'
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user node --workdir /work \
+            --mount "type=volume,src=$volume,dst=/work,readonly" \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --tmpfs /home/node:rw,nosuid,nodev,uid=1000,gid=1000,mode=700 \
+            "$image" sh -eu -c 'test "$(id -u)" = 1000; test "$(node --version)" = v24.22.0; test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"; node --test experiments/task06i/*.test.mjs'

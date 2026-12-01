@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, copyFileSync, mkdirSync,
+  statSync, chownSync, chmodSync, unlinkSync, readdirSync, linkSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,11 +13,11 @@ import { registerHooks } from 'node:module';
 import { socketScenario } from './temp-auth-management-socket.fixture.mjs';
 import { assertTempAuthBypassFixtureRequest, dispatchTempAuthHostedRequest,
   prepareTempAuthHostedRequest, readAuthenticatedTempAuthBypassIdentity } from './temp-auth-hosted-transport.mjs';
-import { createTempAuthPilotFixture } from './temp-auth-launcher.mjs';
+import { createTempAuthPilotFixture, readTempAuthRuntimeIdentity } from './temp-auth-launcher.mjs';
 import { reopenOfflineRecoveryJournal, inspectSessionResetEvidenceJournal } from './offline-recovery-journal.mjs';
 import {
   createTempAuthDispatchReceiptStore, rehearseTempAuthLiveAdmission, tempAuthLivePayload, verifySessionResetRetainedAuthorization,
-  tempAuthPreflightDigest, verifyTempAuthLiveAuthorization
+  tempAuthPreflightDigest, verifyTempAuthLiveAuthorization, verifyTempAuthTrustInstallation
 } from './temp-auth-live-admission.mjs';
 import { TEMP_AUTH_PROJECT, TEMP_AUTH_REFRESH_PURPOSE, TEMP_AUTH_SESSION_RESET_PURPOSE, tempAuthRequestPlan,
   TEMP_AUTH_OTP_REHEARSAL, TEMP_AUTH_SIGNUP_REHEARSAL, TEMP_AUTH_RECOVERY_REHEARSAL,
@@ -50,7 +51,8 @@ async function loadSocketTestAdmission() {
       const loaded = next(url, context);
       if (url !== admission) return loaded;
       const instrumentation = `
-        export { executeAdmittedRun };
+        export { executeAdmittedRun, readOwnerTrust as readNativeOwnerTrust,
+          readPinnedRootFile as readNativePinnedRootFile };
         let consumedEvidenceReceipt;
         const consumeOnce = consumeTempAuthBypassEvidenceDispatch;
         consumeTempAuthBypassEvidenceDispatch = receipt => {
@@ -188,21 +190,36 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
   const native = await loadSocketTestAdmission();
   await Promise.all(['accepted', 'legacy-error', 'creation-201', 'deletion-204', 'reset-lost', 'wrong-user', 'conflicting-code',
     'surviving-session', 'replayed-evidence', 'session-still-valid', 'expired-jwt', 'expired-at-send',
-    'cancelled-at-send', 'invalid-final-absence', 'retention-write-failure', 'retention-response-write-failure'].map(fault => t.test(fault, async t => {
+    'cancelled-at-send', 'installation-changed-after-five', 'invalid-final-absence',
+    'retention-write-failure', 'retention-response-write-failure'].map(fault => t.test(fault, async t => {
     const s = setup(t, TEMP_AUTH_SESSION_RESET_PURPOSE);
-    const envelope = s.authorization({ evidenceDigest });
+    const installationDigest = ['accepted', 'installation-changed-after-five'].includes(fault)
+      ? hash('synthetic-acknowledged-installation') : null;
+    let observedInstallationDigest = installationDigest;
+    const envelope = s.authorization({ evidenceDigest,
+      ...(installationDigest === null ? {} : { installationDigest }) });
     const { runId } = envelope.statement;
     // Save the synthetic trust/runtime anchor outside packet directories at
     // fixture setup, before any socket response or retention packet exists.
     // The reviewer receives this separate test-generated anchor as an input;
     // production acceptance still requires independently established trust.
+    const independentAnchor = {
+      trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedTrust: s.trust,
+      trustedExecution: s.execution, expectedWire: 'hosted',
+      ...(installationDigest === null ? {} : { trustedInstallationDigest: installationDigest })
+    };
+    const anchorDirectory = fault === 'accepted' ? mkdtempSync(join(realpathSync.native(tmpdir()), 'tio-retained-anchor-')) : null;
+    if (anchorDirectory !== null) {
+      t.after(() => rmSync(anchorDirectory, { recursive: true, force: true }));
+      writeFileSync(join(anchorDirectory, runId + '.json'), JSON.stringify(independentAnchor),
+        { flag: 'wx', mode: 0o600 });
+    }
     if (process.env.TIO_RETENTION_ANCHOR_DIRECTORY &&
         ['accepted', 'legacy-error', 'creation-201', 'deletion-204'].includes(fault)) {
       mkdirSync(process.env.TIO_RETENTION_ANCHOR_DIRECTORY, { recursive: true, mode: 0o700 });
       writeFileSync(join(process.env.TIO_RETENTION_ANCHOR_DIRECTORY, runId + '.json'), JSON.stringify({
         evidenceClass: 'OFFLINE_SYNTHETIC_FIXTURE_ANCHOR', capturedBeforeDispatch: true,
-        trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedTrust: s.trust,
-        trustedExecution: s.execution, expectedWire: 'hosted'
+        ...independentAnchor
       }), { flag: 'wx', mode: 0o600 });
     }
     const io = tty([...synthetic, evidenceCredential]);
@@ -325,6 +342,9 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
           error_code: 'session_not_found', msg: 'Session from session_id claim in JWT does not exist'
         });
       }
+      if (index === 5 && fault === 'installation-changed-after-five') {
+        observedInstallationDigest = hash('synthetic-replaced-installation');
+      }
       if (index === 2 && fault === 'creation-201') return json(201, seed);
       if (index === 9 && fault === 'deletion-204') return { status: 204, payload: '' };
       return json(200, index === 9 ? {} : seed);
@@ -338,11 +358,13 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
     }
     const result = await socketScenario.run({ opened, nonemptyWrites, reply, beforeSecureConnect }, () =>
       native.executeAdmittedRun(envelope, s.trust, { fixtureFault: null, input: io.input, output: io.output,
-        readExecution: () => s.execution }));
+        readExecution: () => s.execution, ...(installationDigest === null ? {} : {
+          installationDigest, readInstallation: () => ({ installationDigest: observedInstallationDigest }) }) }));
     if (replyError) throw replyError;
     const passed = ['accepted', 'legacy-error', 'creation-201', 'deletion-204'].includes(fault);
     assert.equal(authCalls.length, passed || fault === 'invalid-final-absence' ? 10 :
-      { 'expired-jwt': 4, 'expired-at-send': 5, 'cancelled-at-send': 5, 'retention-write-failure': 5,
+      { 'expired-jwt': 4, 'expired-at-send': 5, 'cancelled-at-send': 5,
+        'installation-changed-after-five': 5, 'retention-write-failure': 5,
         'retention-response-write-failure': 6, 'reset-lost': 6, 'wrong-user': 6,
         'session-still-valid': 8 }[fault] ?? 7);
     if (fault.startsWith('retention-')) {
@@ -378,8 +400,26 @@ test('native SESSION-02/03 password reset and authoritative readbacks', async t 
       assert.equal(inspection.evidenceStatus, 'COMPLETE_RUNTIME_ATTESTATION');
       assert.equal(inspection.packet.records.length, 13);
       const acceptance = verifySessionResetRetainedAuthorization({ inspection, envelope, trustedTrust: s.trust,
-        trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedExecution: s.execution, expectedWire: 'hosted' });
+        trustedOwnerKeySha256: s.trust.ownerKeySha256, trustedExecution: s.execution, expectedWire: 'hosted',
+        ...(installationDigest === null ? {} : { trustedInstallationDigest: installationDigest }) });
       assert.equal(acceptance.status, 'SIGNED_RUNTIME_ATTESTATION_VERIFIED');
+      const independentlyReconstructed = anchorDirectory === null
+        ? JSON.parse(JSON.stringify(independentAnchor))
+        : JSON.parse(readFileSync(join(anchorDirectory, runId + '.json'), 'utf8'));
+      assert.equal(verifySessionResetRetainedAuthorization({ inspection: JSON.parse(JSON.stringify(inspection)),
+        envelope: JSON.parse(JSON.stringify(envelope)), ...independentlyReconstructed }).status,
+      'SIGNED_RUNTIME_ATTESTATION_VERIFIED');
+      if (installationDigest !== null) assert.throws(() => verifySessionResetRetainedAuthorization({
+        inspection, envelope, trustedTrust: s.trust, trustedOwnerKeySha256: s.trust.ownerKeySha256,
+        trustedExecution: s.execution, expectedWire: 'hosted'
+      }), /RETAINED_AUTHORIZATION_SCOPE/);
+      if (installationDigest === null) assert.throws(() => verifySessionResetRetainedAuthorization({
+        inspection, envelope, ...independentAnchor, trustedInstallationDigest: hash('foreign-install')
+      }), /RETAINED_AUTHORIZATION_SCOPE/);
+      else for (const invalidPin of [null, 'invalid', hash('foreign-install')]) {
+        assert.throws(() => verifySessionResetRetainedAuthorization({ inspection, envelope,
+          ...independentAnchor, trustedInstallationDigest: invalidPin }), /RETAINED_AUTHORIZATION_SCOPE/);
+      }
       const retained = JSON.stringify(inspection.packet);
       assert.equal(retained.includes(accessToken), false);
       assert.equal(retained.includes(initialPassword), false);
@@ -493,6 +533,269 @@ function tty(values = synthetic) {
   } };
   return { input, output, transcript };
 }
+
+function installationFixture(trust) {
+  const trustBytes = Buffer.from(JSON.stringify(trust));
+  const identity = { dev: '101', ino: '202' };
+  const transactionId = randomUUID();
+  const tail = [TEMP_AUTH_PROJECT, trust.ownerKeySha256, trust.operator, trust.journalDirectory,
+    trust.baseHead, trust.reviewedHead, trust.mergedHead, trust.tree, trust.runtimeDigest];
+  const receipt = ['tio-temp-trust-receipt-v2', transactionId, hash(trustBytes), hash('proposal'),
+    hash('manifest'), identity.dev, identity.ino, ...tail];
+  const receiptBytes = Buffer.from(JSON.stringify(receipt));
+  const acknowledgement = ['tio-temp-trust-install-v2', transactionId, randomUUID(),
+    hash(trustBytes), hash(receiptBytes), identity.dev, identity.ino, ...tail];
+  const acknowledgementBytes = Buffer.from(JSON.stringify(acknowledgement));
+  return { trustBytes, receiptBytes, acknowledgementBytes, identity, receipt, acknowledgement,
+    digest: hash(acknowledgementBytes) };
+}
+
+if (process.env.TIO_PR62_FILESYSTEM === '1') test('PR62 native Linux filesystem admission', async t => {
+  assert.equal(process.platform, 'linux');
+  assert.equal(process.getuid(), 0);
+  assert.deepEqual(readdirSync('/etc/tio-workspace'), []);
+  const s = setup(t, TEMP_AUTH_SESSION_RESET_PURPOSE);
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  const parent = execFileSync('git', ['rev-parse', 'HEAD^'], { encoding: 'utf8' }).trim();
+  const tree = execFileSync('git', ['rev-parse', 'HEAD^{tree}'], { encoding: 'utf8' }).trim();
+  const reviewed = execFileSync('git', ['rev-parse', 'refs/pr62/synthetic-reviewed'], { encoding: 'utf8' }).trim();
+  assert.notEqual(reviewed, head);
+  assert.equal(execFileSync('git', ['rev-parse', reviewed + '^{tree}'], { encoding: 'utf8' }).trim(), tree);
+  const runtime = readTempAuthRuntimeIdentity();
+  assert.equal(runtime.runtimeHead, head);
+  const trust = { ...s.trust, operator: 'node', baseHead: parent, reviewedHead: reviewed,
+    mergedHead: head, tree, runtimeDigest: runtime.runtimeDigest };
+  assert.equal(statSync(s.directory).mode & 0o777, 0o700);
+  chownSync(s.directory, 1000, 1000);
+  const root = '/etc/tio-workspace';
+  const trustPath = join(root, 'temp-auth-live-trust.json');
+  const receiptPath = join(root, 'temp-auth-install-receipt.json');
+  const ackPath = join(root, 'temp-auth-install-ack.json');
+  const trustBytes = Buffer.from(JSON.stringify(trust));
+  writeFileSync(trustPath, trustBytes, { flag: 'wx', mode: 0o644 });
+  let identity = statSync(trustPath, { bigint: true });
+  const tail = [TEMP_AUTH_PROJECT, trust.ownerKeySha256, trust.operator, trust.journalDirectory,
+    trust.baseHead, trust.reviewedHead, trust.mergedHead, trust.tree, trust.runtimeDigest];
+  const transactionId = randomUUID();
+  let receiptBytes = Buffer.from(JSON.stringify(['tio-temp-trust-receipt-v2', transactionId,
+    hash(trustBytes), hash('proposal'), hash('manifest'), identity.dev.toString(), identity.ino.toString(), ...tail]));
+  writeFileSync(receiptPath, receiptBytes, { flag: 'wx', mode: 0o644 });
+  let ackBytes = Buffer.from(JSON.stringify(['tio-temp-trust-install-v2', transactionId, randomUUID(),
+    hash(trustBytes), hash(receiptBytes), identity.dev.toString(), identity.ino.toString(), ...tail]));
+  writeFileSync(ackPath, ackBytes, { flag: 'wx', mode: 0o644 });
+  const envelopePath = join(realpathSync.native(tmpdir()), 'tio-pr62-' + randomUUID() + '.json');
+  t.after(() => { unlinkSync(envelopePath); for (const path of [ackPath, receiptPath, trustPath])
+    if (readdirSync(root).includes(path.split('/').at(-1))) unlinkSync(path); });
+  const statement = { ...s.base, operator: 'node', baseHead: parent, reviewedHead: reviewed,
+    mergedHead: head, tree, runtimeDigest: runtime.runtimeDigest,
+    evidenceDigest, installationDigest: hash(ackBytes) };
+  const envelope = { statement, preflight: s.preflight,
+    signature: sign(null, tempAuthLivePayload(statement), keys.privateKey).toString('base64url') };
+  writeFileSync(envelopePath, JSON.stringify(envelope), { flag: 'wx', mode: 0o600 });
+  chownSync(envelopePath, 1000, 1000);
+  const run = () => spawnSync('runuser', ['-u', 'node', '--', 'node',
+    'experiments/task06i/temp-auth-launcher.mjs', '--live', envelopePath],
+  { encoding: 'utf8', timeout: 15_000, env: { PATH: process.env.PATH, HOME: '/home/node' } });
+  const incomplete = () => { const result = run(); assert.equal(result.status, 1);
+    assert.match(result.stderr, /TEMP_AUTH_ADMISSION_BLOCKED/);
+    assert.deepEqual(readdirSync(s.directory), []); };
+  const rejectWith = async (name, change, restore) => t.test(name, () => {
+    change();
+    try { incomplete(); } finally { restore(); }
+  });
+  await rejectWith('missing acknowledgement', () => unlinkSync(ackPath),
+    () => writeFileSync(ackPath, ackBytes, { flag: 'wx', mode: 0o644 }));
+  await rejectWith('missing receipt', () => unlinkSync(receiptPath),
+    () => writeFileSync(receiptPath, receiptBytes, { flag: 'wx', mode: 0o644 }));
+  await rejectWith('missing trust', () => unlinkSync(trustPath),
+    () => writeFileSync(trustPath, trustBytes, { flag: 'wx', mode: 0o644 }));
+  // Recreating the trust file changes its inode. Refresh both public bindings and
+  // the synthetic signed pin, instead of weakening the identity check.
+  identity = statSync(trustPath, { bigint: true });
+  receiptBytes = Buffer.from(JSON.stringify(['tio-temp-trust-receipt-v2', transactionId,
+    hash(trustBytes), hash('proposal'), hash('manifest'), identity.dev.toString(), identity.ino.toString(), ...tail]));
+  writeFileSync(receiptPath, receiptBytes);
+  ackBytes = Buffer.from(JSON.stringify(['tio-temp-trust-install-v2', transactionId, randomUUID(),
+    hash(trustBytes), hash(receiptBytes), identity.dev.toString(), identity.ino.toString(), ...tail]));
+  writeFileSync(ackPath, ackBytes);
+  statement.installationDigest = hash(ackBytes);
+  envelope.signature = sign(null, tempAuthLivePayload(statement), keys.privateKey).toString('base64url');
+  writeFileSync(envelopePath, JSON.stringify(envelope));
+  await rejectWith('wrong owner', () => chownSync(receiptPath, 1000, 1000),
+    () => chownSync(receiptPath, 0, 0));
+  await rejectWith('wrong group', () => chownSync(receiptPath, 0, 1000),
+    () => chownSync(receiptPath, 0, 0));
+  await rejectWith('unsafe file permissions', () => chmodSync(ackPath, 0o666),
+    () => chmodSync(ackPath, 0o644));
+  await rejectWith('unsafe ancestor permissions', () => chmodSync(root, 0o777),
+    () => chmodSync(root, 0o755));
+  await rejectWith('unexpected directory entry', () => writeFileSync(join(root, 'extra'), 'x'),
+    () => unlinkSync(join(root, 'extra')));
+  await rejectWith('symlink receipt', () => { unlinkSync(receiptPath); symlinkSync(trustPath, receiptPath); },
+    () => { unlinkSync(receiptPath); writeFileSync(receiptPath, receiptBytes, { flag: 'wx', mode: 0o644 }); });
+  await t.test('hardlink rejected by native file loader', async () => {
+    const native = await loadSocketTestAdmission();
+    const original = join(realpathSync.native(tmpdir()), 'tio-pr62-link-' + randomUUID());
+    const alias = original + '.alias';
+    writeFileSync(original, receiptBytes, { flag: 'wx', mode: 0o644 });
+    try {
+      linkSync(original, alias);
+      assert.equal(statSync(original).nlink, 2);
+      assert.throws(() => native.readNativePinnedRootFile(original, 2048), /INSTALLATION_INCOMPLETE/);
+    } finally { if (readdirSync(tmpdir()).includes(alias.split('/').at(-1))) unlinkSync(alias);
+      unlinkSync(original); }
+  });
+  const originalReceipt = readFileSync(receiptPath);
+  const wrongReceipt = JSON.parse(originalReceipt);
+  wrongReceipt[5] = (identity.dev + 1n).toString();
+  await rejectWith('filesystem identity mismatch', () => writeFileSync(receiptPath, JSON.stringify(wrongReceipt)),
+    () => writeFileSync(receiptPath, originalReceipt));
+  const originalEnvelope = readFileSync(envelopePath);
+  await rejectWith('missing signed installation pin', () => {
+    const changed = { ...envelope, statement: { ...statement } };
+    delete changed.statement.installationDigest;
+    writeFileSync(envelopePath, JSON.stringify(changed));
+  }, () => writeFileSync(envelopePath, originalEnvelope));
+  await rejectWith('incorrect signed installation pin', () => {
+    const changedStatement = { ...statement, installationDigest: '0'.repeat(64) };
+    writeFileSync(envelopePath, JSON.stringify({ statement: changedStatement, preflight: s.preflight,
+      signature: sign(null, tempAuthLivePayload(changedStatement), keys.privateKey).toString('base64url') }));
+  }, () => writeFileSync(envelopePath, originalEnvelope));
+  const oldReceipt = JSON.parse(originalReceipt);
+  oldReceipt[0] = 'tio-temp-trust-receipt-v1';
+  await rejectWith('legacy installation rejection', () => writeFileSync(receiptPath, JSON.stringify(oldReceipt)),
+    () => writeFileSync(receiptPath, originalReceipt));
+  for (const replacement of ['before first Auth dispatch', 'during execution']) await t.test(
+    'installation replacement ' + replacement, async () => {
+    chownSync(s.directory, 0, 0);
+    const native = await loadSocketTestAdmission();
+    const scopeStatement = { ...statement, purpose: TEMP_AUTH_OTP_REHEARSAL, runId: 'h4-' + randomUUID() };
+    const scopeEnvelope = { statement: scopeStatement, preflight: s.preflight,
+      signature: sign(null, tempAuthLivePayload(scopeStatement), keys.privateKey).toString('base64url') };
+    const execution = { operator: 'node', head, digest: runtime.runtimeDigest,
+      reviewedTree: tree, mergedTree: tree, mergeParent: parent };
+    const io = tty([...synthetic, evidenceCredential]);
+    const opened = [];
+    const nonemptyWrites = [];
+    let authWrites = 0;
+    const replace = () => {
+      const changed = JSON.parse(ackBytes);
+      changed[2] = randomUUID();
+      writeFileSync(ackPath, JSON.stringify(changed));
+    };
+    const reply = (options, headers, body) => {
+      if (options.hostname !== 'api.supabase.com') {
+        assert.equal(replacement, 'during execution');
+        authWrites++;
+        assert.equal(options.hostname, TEMP_AUTH_PROJECT + '.supabase.co');
+        assert.equal(options.path, '/auth/v1/otp');
+        replace();
+        return { status: 422, payload: JSON.stringify({ code: 'email_provider_disabled',
+          message: 'Login with magic link is disabled' }) };
+      }
+      assert.equal(options.method, 'POST');
+      assert.match(headers, /^authorization: Bearer localFixtureOnlyEvidence12345678$/im);
+      const [projectRef, purpose, runId, phase, email, userId, nonce] = JSON.parse(body).parameters;
+      assert.equal(projectRef, TEMP_AUTH_PROJECT);
+      assert.equal(purpose, TEMP_AUTH_OTP_REHEARSAL);
+      assert.equal(runId, scopeStatement.runId);
+      assert.equal(phase, 'before');
+      if (replacement === 'before first Auth dispatch') replace();
+      return { status: 201, payload: JSON.stringify([{ projectRef, purpose, runId, phase, email, userId,
+        nonce, observedAt: Date.now(), authoritative: true, users: 0, foreignUser: false, sessions: false }]) };
+    };
+    try {
+      const result = await socketScenario.run({ opened, nonemptyWrites, reply, beforeSecureConnect() {} }, () =>
+        native.executeAdmittedRun(scopeEnvelope, trust, { fixtureFault: null, input: io.input,
+          output: io.output, readExecution: () => execution, readInstallation: native.readNativeOwnerTrust,
+          installationDigest: hash(ackBytes) }));
+      assert.equal(result.status, 'RECOVERY_REQUIRED');
+      assert.deepEqual(opened, replacement === 'during execution'
+        ? ['api.supabase.com', TEMP_AUTH_PROJECT + '.supabase.co'] : ['api.supabase.com']);
+      assert.ok(nonemptyWrites.length > 0);
+      assert.deepEqual([...new Set(nonemptyWrites)], opened);
+      assert.equal(authWrites, replacement === 'during execution' ? 1 : 0);
+      assert.equal(result.dispatchesAdmitted, authWrites);
+    } finally { writeFileSync(ackPath, ackBytes); chownSync(s.directory, 1000, 1000); }
+  });
+  await t.test('acknowledged installation without authorization remains unused', () => {
+    const count = readdirSync(s.directory).length;
+    const absentEnvelope = join(realpathSync.native(tmpdir()), 'tio-pr62-absent-' + randomUUID() + '.json');
+    const result = spawnSync('runuser', ['-u', 'node', '--', 'node',
+      'experiments/task06i/temp-auth-launcher.mjs', '--live', absentEnvelope],
+    { encoding: 'utf8', timeout: 15_000, env: { PATH: process.env.PATH, HOME: '/home/node' } });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /TEMP_AUTH_ADMISSION_BLOCKED/);
+    assert.equal(readdirSync(s.directory).length, count);
+  });
+  const journalsBeforePositive = readdirSync(s.directory).length;
+  const complete = run();
+  assert.equal(complete.status, 1);
+  assert.equal(complete.stderr, '');
+  const admitted = JSON.parse(complete.stdout);
+  assert.equal(admitted.status, 'RECOVERY_REQUIRED');
+  assert.equal(admitted.dispatchesAdmitted, 0);
+  assert.equal(readdirSync(s.directory).length > journalsBeforePositive, true,
+    'complete signed installation must pass native admission and consume the run before masked TTY');
+});
+
+test('LIVE installation requires exact root-file identity and canonical acknowledged binding', t => {
+  const s = setup(t);
+  const trust = { ...s.trust, journalDirectory: '/gate3b/journal' };
+  const fixture = installationFixture(trust);
+  const verify = (trustBytes = fixture.trustBytes, receiptBytes = fixture.receiptBytes,
+    acknowledgementBytes = fixture.acknowledgementBytes, identity = fixture.identity) =>
+    verifyTempAuthTrustInstallation(trustBytes, receiptBytes, acknowledgementBytes, identity);
+  assert.equal(verify().installationDigest, fixture.digest);
+  assert.equal(verify().transactionId, fixture.receipt[1]);
+  assert.throws(() => verify(fixture.trustBytes, null), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes, null), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.concat([fixture.acknowledgementBytes, Buffer.from('\n')])), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.from(JSON.stringify([...fixture.acknowledgement.slice(0, -1), '0'.repeat(64)]))),
+  /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.from(JSON.stringify([...fixture.acknowledgement.slice(0, 2), 'not-a-uuid',
+      ...fixture.acknowledgement.slice(3)]))), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.from(JSON.stringify(['tio-temp-trust-install-v2', randomUUID(),
+      ...fixture.acknowledgement.slice(2)]))), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes,
+    Buffer.from(JSON.stringify([...fixture.acknowledgement.slice(0, 4), '0'.repeat(64),
+      ...fixture.acknowledgement.slice(5)]))), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes, fixture.receiptBytes, fixture.acknowledgementBytes,
+    { dev: fixture.identity.dev, ino: '203' }), /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(Buffer.from(JSON.stringify({ ...trust, runtimeDigest: '0'.repeat(64) }))),
+    /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(Buffer.from(JSON.stringify({ ...trust, ownerKeySha256: '0'.repeat(64) }))),
+    /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes,
+    Buffer.from(JSON.stringify([...fixture.receipt.slice(0, 3), '0'.repeat(64), ...fixture.receipt.slice(4)]))),
+  /INSTALLATION_INCOMPLETE/);
+  assert.throws(() => verify(fixture.trustBytes,
+    Buffer.from(JSON.stringify([...fixture.receipt.slice(0, 5), '102', ...fixture.receipt.slice(6)]))),
+  /INSTALLATION_INCOMPLETE/);
+});
+
+test('native signed scope binds the exact installation and legacy scope cannot meet it', t => {
+  const s = setup(t, TEMP_AUTH_SESSION_RESET_PURPOSE);
+  const fixture = installationFixture(s.trust);
+  const v2 = s.authorization({ evidenceDigest, installationDigest: fixture.digest });
+  const verify = (envelope, required = fixture.digest) =>
+    verifyTempAuthLiveAuthorization(envelope, s.trust, s.execution, s.now, required);
+  assert.equal(verify(v2).installationDigest, fixture.digest);
+  assert.throws(() => verify(s.authorization({ evidenceDigest })), /AUTHORIZATION_SCOPE/);
+  assert.throws(() => verify(s.authorization({ evidenceDigest, installationDigest: '0'.repeat(64) })),
+    /AUTHORIZATION_SCOPE/);
+  assert.throws(() => verify({ ...v2, statement: { ...v2.statement, installationDigest: '0'.repeat(64) } }),
+    /AUTHORIZATION_SCOPE|OWNER_SIGNATURE/);
+  assert.throws(() => verify(v2, hash('foreign-install')), /AUTHORIZATION_SCOPE/);
+  assert.equal(verifyTempAuthLiveAuthorization(s.authorization({ evidenceDigest }),
+    s.trust, s.execution, s.now).installationDigest, null);
+  assert.throws(() => verifyTempAuthLiveAuthorization(s.authorization({ evidenceDigest,
+    installationDigest: 'invalid' }), s.trust, s.execution, s.now), /AUTHORIZATION_SCOPE/);
+});
 
 if (['--gate3a-crash-fixture', '--hook02-crash-fixture', '--bypass-crash-fixture', '--session-reset-crash-fixture',
   '--bypass-evidence-crash-fixture'].includes(process.argv[2])) {
