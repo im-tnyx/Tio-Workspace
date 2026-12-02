@@ -139,21 +139,29 @@ For every actionable finding, give **severity, exact file/line when available, c
 
 ### Mandatory review-before-merge protocol
 
-- **Request one review as the default quality gate.** Preferred: GitHub Copilot/Codex review if enabled, an independent agent review, or manual repository-owner review. For sensitive Auth, local encryption, deletion, backup, RLS or remote data transfer, recommend an independent specialist security review **plus** explicit owner risk acceptance.
-- Codex may be requested with `@codex review` **only if its GitHub integration is enabled**. Copilot can be requested via the PR's `Reviewers → Copilot` when eligible, or via a supported API. Do not claim either bot is installed without proof.
-- A separate ChatGPT/agent can perform a **read-only review** using [review guide](.github/REVIEW_GUIDE.md) and post findings; identify it accurately as an AI-assisted/manual assessment, not a fabricated GitHub review.
-- **Review complete ≠ GitHub approval.** GitHub Copilot typically leaves a `COMMENT` review; Codex and ChatGPT findings are feedback. Formal `APPROVED` only exists when GitHub records it; branch rulesets and the owner's action-specific merge approval still apply.
-- For inline comments: classify `Blocking` / `Non-blocking` / `Question`, fix concrete blocking findings, link the fix commit and re-review relevant changed lines. Resolve threads only after a substantive response; don't hide findings.
-- Record reviewer identity/tool, exact reviewed head SHA or diff scope, verdict (`PASS / CHANGES_REQUESTED / INCONCLUSIVE`), review URL, open findings and whether further review is required after later pushes.
-- **No reviewer available?** Leave status `REVIEW_PENDING` rather than claiming a pass. Any owner-authorized deferral must name the specific PR, accepted risk and follow-up checkpoint; deferral does not waive formal branch protections or grant merge permission.
+- Request at least one recorded owner, genuinely separate agent or eligible Copilot/Codex review. For sensitive Auth, encryption, deletion, backup, RLS or remote transfers, recommend independent specialist security review plus explicit owner risk acceptance.
+- Use `@codex review` only with verified integration; request Copilot through eligible Reviewers/API. Do not invent bot availability. Separate read-only assessments follow the [review guide](.github/REVIEW_GUIDE.md), identify their reviewer/type accurately and never fabricate approval.
+- Review completion or bot/AI COMMENT is not formal GitHub APPROVED. Verify the actual recorded state; required checks, branch rules and separate owner merge authorization still apply.
+- Classify inline findings Blocking / Non-blocking / Question. Fix concrete blockers, reply with fix commit/validation and resolve only after substantive verification. Re-review affected lines after material pushes; do not hide findings.
+- Record reviewer/tool, exact reviewed HEAD or diff scope, verdict (PASS / CHANGES_REQUESTED / INCONCLUSIVE), URL, open findings and further-review need.
+- No reviewer means REVIEW_PENDING. A deferral must explicitly name the PR, accepted risk and follow-up checkpoint; it waives neither formal protections nor merge permission.
 
-[Manual / AI review guide](.github/REVIEW_GUIDE.md) · [PR review workflow](docs/11-PR-REVIEW-WORKFLOW.md)
+[Review workflow](docs/11-PR-REVIEW-WORKFLOW.md)
 
 ## 11. Validation matrix — honest evidence only
 
-Run the applicable minimum checks in the [scoped validation matrix](.github/PROJECTS.md#scoped-validation-matrix). Docs-only work needs documentary checks, not invented runtime/Supabase tests. For UI, Auth, encryption, recovery or sync, preserve the matrix's device, negative-test and evidence requirements.
+| Changed scope | Minimum meaningful validation |
+|---|---|
+| Markdown/AGENTS/`.ai/` | Git diff scope; relative links, Markdown code fences, navigation/typos, status truth, sensitive-string scan. `git diff --check` **only if local checkout exists** |
+| TypeScript/Expo (later) | Actual repository lint, typecheck, unit tests and device builds once configured; don't invent scripts |
+| Auth/session | Cold restart, offline cached account, refresh/revocation, logout/same-user relogin, blocked-second-account negative tests |
+| Local SQLite/SQLCipher | Schema migrations, atomic autosave, offline CRUD, encryption verification in a native build, key-loss failure |
+| AI Edge Function | Auth, inputs/output schema, limits, provider key isolation, no sensitive request logging |
+| Backup/restore | User consent, ciphertext integrity, wrong key, wrong user, interrupted upload and real new-device restore |
+| Cloud sync (future) | RLS ownership, opt-in/off, conflicts, tombstones, remote deletion and offline reconciliation |
+| UI | Behavior + real rendered baseline, accessibility, light/dark, small screen and offline/error states |
 
-Do not report a test as passed unless it ran on the relevant commit/environment. Distinguish Not run, Unavailable, Not applicable and Failed. Verify configured CI; link actual evidence and sanitize all public receipts under Section 16.
+**Do not report a test as passed unless it actually ran on the current relevant commit/environment.** Distinguish `Not run`, `Unavailable`, `Not applicable` and `Failed`. CI is not assumed to exist. Link actual evidence rather than fabricating a build, screenshot or approval.
 
 ## 12. Git, PR, merge and post-merge discipline
 
