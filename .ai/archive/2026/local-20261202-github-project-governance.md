@@ -2,22 +2,22 @@
 
 | Field | Value |
 |---|---|
-| Status | Ready for Review - Codex explicit-loading/manual Project rollout evidence reconciled; final scoped Project acceptance/readback and tracked archival pending. No untested capability is accepted. |
+| Status | Scoped Codex/manual documentation objective accepted by owner after PR #64/#65 merge and verification. Archive move is proposed in PR #66; it is effective only after that PR's separate review, authorization, merge and post-merge readback. Project items remain Verification/In Review until then. No untested capability is accepted. |
 | Objective | Establish one canonical Project tracking procedure integrated with existing approval, review and task lifecycle gates |
 | Implementation owner | Codex root, authorized documentation/Project governance slice only |
 | Previous agent | None for this slice; no transfer of Auth implementation ownership |
-| Last commit agent | Codex root; reviewed PR #65 HEAD `aa3532b2133de038f90ac047f8bd36cfd206a2a6`; owner-authorized squash merge `b3da8ef5ce75fa3925ab05d89f8c93723cb0329b` verified. Current archival change remains unmerged. |
-| Tracking / approval | Owner post-merge closeout and governance acceptance request on 2026-12-02 authorizes a focused follow-up documentation PR; merge of that PR remains separately gated |
+| Last commit agent | Codex root; reviewed PR #65 HEAD `aa3532b2133de038f90ac047f8bd36cfd206a2a6`; owner-authorized squash merge `b3da8ef5ce75fa3925ab05d89f8c93723cb0329b` verified. PR #66 archival HEAD/merge evidence must be recorded in a sanitized GitHub receipt after review/merge. |
+| Tracking / approval | Owner's 2026-12-02 scoped decision accepts Codex-focused documentation and verified manual Project operations, subject to applicable completion evidence. It authorizes preparing the archive move in existing PR #66; review, merge, post-merge checks and Project Done remain distinct gates. |
 | Project item | Sanitized alias: PR #64 tracking item in [Project #6](https://github.com/users/im-tnyx/projects/6); existing item reused, no new item |
 | Linked Issue / PR | Merged [PR #64](https://github.com/im-tnyx/Tio-Workspace/pull/64) and [PR #65](https://github.com/im-tnyx/Tio-Workspace/pull/65); Refs [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63), OPEN/Blocked |
 | Project Status / prior stage | Verification; previously Blocked, then Awaiting Owner Approval after technical gates passed. No automatic Done transition. |
 | Priority / Area / Phase / Environment | P1 / Docs / Phase 0 / Local; verified from existing PR #64 item after reconciliation |
-| Risk / blockers | Medium; original documentation merge/review/post-merge gates satisfied. Final tracked scope reconciliation and Project acceptance pending. Claude/Cursor deferred; automation/auto-loading unverified and not represented as implemented. Separate Auth/security gates remain unresolved. |
-| Approval reference | Latest owner scope [decision receipt](https://github.com/im-tnyx/Tio-Workspace/pull/65#issuecomment-7337763936), separate exact-HEAD PR #65 squash-merge/branch-cleanup authorization, and requested post-merge archival; no production or new-PR merge authorization |
+| Risk / blockers | Medium; PR #64/#65 documentation merge/review/post-merge gates satisfied. PR #66 exact-HEAD review, separate merge authorization, post-merge verification and final Project readback pending. Claude/Cursor deferred; automation/auto-loading unverified and not represented as implemented. Separate Auth/security gates remain unresolved. |
+| Approval reference | [Earlier owner scope receipt](https://github.com/im-tnyx/Tio-Workspace/pull/65#issuecomment-7337763936) and 2026-12-02 owner decision accepting Codex/manual delivery scope and requesting PR #66 archival preparation; neither decision authorizes PR #66 merge or production work. |
 | Evidence reference | Evidence = Offline Verified; Approval = Approved for the documentation slice only. [Project guide](../../../.github/PROJECTS.md); no hosted security acceptance. |
-| Last successful Project sync | 2026-12-02T07:15:18Z post-merge readback: PR #64/#65 Verification, Approval Approved, Evidence Offline Verified; Issue #63 OPEN/Blocked; 30 items retained |
-| Latest sync attempt / result | Done attempt rejected before execution; subsequent fresh readback confirms Verification retained and no unrelated item changed. Final scoped acceptance and tracked archival remain pending |
-| Pending reconciliation / next authorized action | Review this bounded tracked reconciliation, verify scoped Project acceptance/readback, then archive only the completed Codex/manual documentation task. Future automation, inactive-agent activation and Auth require separate scope/gates. |
+| Last successful Project sync | 2026-12-02T08:02:53Z pre-archive readback: 31 items including real auto-added PR #66, zero archived, ten views and three enabled workflows; PR #64/#65 Verification/Approved/Offline Verified, PR #66 In Review/Pending/Offline Verified, Issue #63 OPEN/Blocked. Final post-merge sync belongs in a sanitized GitHub receipt. |
+| Latest sync attempt / result | Prior Done attempt was rejected by automatic approval review before execution because tracked acceptance was incomplete. It was not bypassed or retried. Fresh readback confirms Verification retained; owner has now accepted the narrower Codex/manual scope, and PR #66 archive/review/merge/post-merge gates remain pending. |
+| Pending reconciliation / next authorized action | Review the proposed archive move in PR #66 at its new exact HEAD, obtain formal approval and successful required CI, then separate owner merge authorization. After verified merge and post-merge checks, record its actual SHA in a sanitized GitHub receipt and reconcile PR #64/#65/#66 with fresh Project readback before any Done transition. Future automation, inactive-agent activation and Auth require separate scope/gates. |
 | Branch / inspected base | `tnyx/docs-governance-archive` from main `b3da8ef5ce75fa3925ab05d89f8c93723cb0329b`; PR #65 topic deleted locally/remotely; historical branches preserved |
 | Created / updated | 2026-12-02 |
 
@@ -146,7 +146,7 @@ Next authorized action after publishing this receipt: request `im-tio` review of
 - Final reviewed 15-file scope: 225 relative file links, 13 anchors, balanced fences and private-ID/deep-URL/sensitive-pattern checks PASS. Root AGENTS.md remains 28,667 bytes with the protected normative validation matrix intact. Independent complete-diff assessment PASS; formal review is separately linked above. GitHub-rendered root validation table and Project guide/Mermaid output were inspected after merge. Fresh-host acceptance is reported separately below; the earlier merged receipt did not establish it.
 - Project readback: PR #64 tracking item = Verification / P1 / Docs / Phase 0 / Local / Medium / Approved / Offline Verified. Issue #63 = OPEN/Blocked, with Approval/Evidence Pending. All 29 items, ten views and three enabled workflows retained. No duplicate item or premature Done transition.
 - Latest-tree sanitization does not erase the earlier identifier occurrence in Git history or existing copies/review text. No additional history rewrite or purge was performed.
-- The owner subsequently authorized a focused documentation follow-up PR. Acceptance is still incomplete, so this record stays under active tasks and the current pointer remains linked. No archival or Done transition is made; the follow-up PR has no merge authorization.
+- At that historical checkpoint, the owner had authorized a focused documentation follow-up PR. Acceptance was still incomplete, so the record then stayed under active tasks and the current pointer remained linked. No archival or Done transition occurred then; later owner scope decisions and the PR #66 archive proposal are recorded below.
 
 ## Governance acceptance roadmap - proposed follow-ups
 
