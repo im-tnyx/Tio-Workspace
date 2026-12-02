@@ -13,6 +13,7 @@
 - [ ] No personal records, credentials, secrets or fake shipping claims.
 - [ ] Review complete and owner authorizes merge.
 - [ ] Follow-up work identified, not silently started.
+- [ ] [Project tracking](../.github/PROJECTS.md) read back before handoff; actual lifecycle and acceptance gates match the task/Issue/PR. `PROJECT_SYNC_PENDING` leaves overall completion pending. Read-only reviews report mismatches without synchronization writes.
 
 ## Feature PR (future, only after implementation approval)
 
@@ -25,6 +26,7 @@
 - [ ] Accessibility and Android/iOS behavior checked.
 - [ ] Required CI/review gates (once configured) green.
 - [ ] Rollback, documentation and post-merge verification defined.
+- [ ] Project acceptance reconciled after applicable verification; gated Issues (including #63) remain open/Blocked until separate acceptance. Merge/check success is not Done or production authorization.
 
 ## Milestone gate
 

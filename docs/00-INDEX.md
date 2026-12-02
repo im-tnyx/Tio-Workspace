@@ -24,6 +24,7 @@
 | Assess quality | [Acceptance tests](08-TEST-PLAN.md) | [Definition of done](15-DEFINITION-OF-DONE.md) |
 | Design a UI or document | [Design system](../DESIGN.md) | [Documentation standards](13-DOCUMENTATION-STANDARDS.md) |
 | Make a change | [Contributing](../CONTRIBUTING.md) | [PR review workflow](11-PR-REVIEW-WORKFLOW.md) |
+| Track authorized work across agents | [GitHub Project operations](../.github/PROJECTS.md) | [Task lifecycle](../.ai/tasks/README.md) |
 | Work with an AI coding agent | [Agent instructions](../AGENTS.md) | [AI context system](../.ai/README.md) |
 | Resume a previously authorized task | [Current context pointer](../.ai/current.md) | [Task handoff template](../.ai/tasks/TEMPLATE.md) |
 | Finish a merged change | [Post-merge playbook](12-POST-MERGE-PLAYBOOK.md) | [Changelog](../CHANGELOG.md) |

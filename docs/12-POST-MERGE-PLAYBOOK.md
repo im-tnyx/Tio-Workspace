@@ -15,6 +15,8 @@ For **local checkout / remote ref synchronization** after verifying the GitHub m
 - [ ] Check any branch protection/status checks actually configured; do not assume approval and checks imply a successful deploy.
 - [ ] Record the completed reviewer/agent/bot/owner assessment link, disposition of blocking inline comments, reviewed SHA/scope, and distinct owner merge authorization. Do not relabel automated comments as GitHub formal approvals.
 - [ ] Archive/close linked issue only when acceptance criteria are met.
+- [ ] Reconcile the existing [Project item](../.github/PROJECTS.md) after applicable validation; record a sanitized alias, permitted public Issue/PR references, verification summary and timestamp. Raw private IDs are transient API inputs only; exclude private item/deep URLs, bodies, evidence locators and operational details under [Project sanitization](../.github/PROJECTS.md#public-receipt-sanitization). Use Verification or Blocked until acceptance is complete. Issue #63 remains open/Blocked while security readiness is incomplete.
+- [ ] If synchronization is unavailable, record `PROJECT_SYNC_PENDING`, pending fields and recovery action. Do not mark Complete/archive while required reconciliation is pending; merge does not imply deployment, acceptance or production approval.
 
 ## 02 · Revalidate the result
 

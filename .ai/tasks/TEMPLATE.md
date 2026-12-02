@@ -10,6 +10,16 @@
 | Previous agent | None / previous authorized owner |
 | Last commit agent | None / agent role + inspected commit SHA |
 | Tracking / approval | Issue or PR link **and separate owner authorization reference** |
+| Project item | Sanitized alias linked to permitted public Issue/PR and approved Project landing page; never raw private IDs or item/deep URLs |
+| Linked Issue / PR | Accurate canonical URLs; use non-closing Refs for gated Issues |
+| Project Status / prior stage | Verified option / stage before a blocker; do not infer from merge |
+| Priority / Area / Phase / Environment | Verified field values and approved scope |
+| Risk / blockers | Verified risk, unresolved dependencies and acceptance gates |
+| Approval reference | Separate written owner decision, scope and reviewed SHA where applicable |
+| Evidence reference | Sanitized receipt/check/review links; private evidence stays private |
+| Last successful Project sync | ISO 8601 timestamp with timezone, actor and readback; never a failed attempt |
+| Latest sync attempt / result | Timestamp; SYNCED / PROJECT_SYNC_PENDING / NOT_APPLICABLE_READ_ONLY |
+| Pending reconciliation / next authorized action | Field names/operation, sanitized blocker, responsible owner and permitted recovery; no raw API identifiers or operational locators |
 | Branch | Verify current branch from actual repository |
 | Base SHA / inspected HEAD | Record evidence at inspection time, not permanent current state |
 | Platform and file scope | Docs / shared / iOS / Android / Auth / workouts etc. |
@@ -33,6 +43,10 @@
 
 ## Durable decisions
 Record decisions actually made with approval/source links. Proposed architecture is not approval.
+
+## Public receipt boundary
+
+Raw private Project/item/field/view/workflow/draft IDs may be used transiently for authorized API operations; never persist them in public files, PR descriptions, comments or receipts. Use aliases such as PR #64 tracking item, permitted public Issue/PR links, approved Project landing-page references and minimal verification summaries. Do not publish private item/deep URLs, bodies, evidence locators, operational details, or encoded/hashed identifiers. Follow [Project sanitization](../../.github/PROJECTS.md#public-receipt-sanitization).
 
 ## Progress
 - [ ] Next verifiable unit of work.
@@ -64,5 +78,7 @@ List exact repository paths; avoid pasted diffs or chat transcripts.
 **Next owner:**  
 **Next authorized action:**  
 **Post-merge synchronization/archive needed:** Yes / No
+
+Before handoff follow [Project operations](../../.github/PROJECTS.md): compare actual item fields with current task/Issue/PR, preserve security blockers, verify readback and record the result. A merged PR enters Verification or Blocked; it does not prove acceptance. No Complete/archive with required sync pending. Read-only reviewers must not modify tracking.
 
 [← Task guide](README.md) · [Root agent contract](../../AGENTS.md)

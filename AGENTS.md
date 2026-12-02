@@ -9,7 +9,7 @@
 | Maintainer authority | Repository owner makes scope, privacy, security, implementation and merge decisions |
 | Canonical references | [Docs hub](docs/00-INDEX.md), [decision register](docs/09-DECISIONS.md), [architecture](docs/02-SYSTEM-ARCHITECTURE.md) |
 | Continuity pointer | [`.ai/current.md`](.ai/current.md); never assume this is current without checking GitHub |
-| Last policy review | 2026-11-13 · proposed governance update, not a technical build audit |
+| Last policy review | 2026-12-02 · governance/privacy remediation; no runtime build audit |
 
 ## 1. Operating rules — read first
 
@@ -23,18 +23,7 @@
 
 ## 2. Session bootstrap — how to operate with only “Follow AGENTS.md”
 
-```mermaid
-flowchart TD
-  A["Read AGENTS.md"] --> B["Read .ai/current.md"]
-  B --> C["Verify live repo, issue, PR, HEAD"]
-  C --> D{"Approved task exists?"}
-  D -->|No| E["Documentation / decision review only"]
-  D -->|Yes| F["Read one task brief + relevant canonical docs"]
-  F --> G["Discover + load relevant skills"]
-  G --> H["Focused change + validation"]
-  H --> I["PR review + owner merge gate"]
-  I --> J["Post-merge verification / task handoff"]
-```
+Follow the [session bootstrap flow](.github/PROJECTS.md#session-bootstrap-flow); the startup requirements below remain mandatory.
 
 **Mandatory startup sequence:**
 
@@ -43,6 +32,7 @@ flowchart TD
 3. Reconcile the task brief, linked GitHub issue/PR, canonical docs and runtime source. If an **existing** Linear or external tracker is linked and available, inspect it; do not assume such a tracker exists. Report inaccessible sources rather than fabricating state.
 4. Confirm the approved objective, excluded work, next permissible action, responsible agent and needed review. Stop and request a decision only for an actual high-risk, scope-changing or authorization blocker.
 5. Open the task's relevant product/security/design docs **on demand**, then use the skill-selection protocol below.
+6. For an authorized writing task, discover its existing item in [GitHub Project #6](https://github.com/users/im-tnyx/projects/6) and follow [Project operations](.github/PROJECTS.md). Verify access and record synchronization or `PROJECT_SYNC_PENDING`; a read-only review must not write to the Project.
 
 ## 3. Source of truth and scope
 
@@ -71,27 +61,9 @@ flowchart TD
 
 ## 5. Skill and tool routing — choose deliberately
 
-Before nontrivial work: **discover available tools and installed skills**; match them to the task, read their authoritative instructions/`SKILL.md` and relevant references, then use the appropriate capability. A skill is a **procedure**, not proof that its service is configured.
+Before nontrivial work, discover relevant available tools/skills, read their authoritative instructions and follow the [tool routing procedures](.github/PROJECTS.md#tool-routing-procedures). Verify availability/results; a listed capability is not proof of connection or execution. Use current official provider guidance for version-sensitive work.
 
-| Work type | Preferred specialist workflow | Required safeguard |
-|---|---|---|
-| Repository/PRs/issues | Connected GitHub tooling; inspect branch, changed files, reviews and checks | Don't invent Git/CI state or merge without approval |
-| Documentation/architecture | Repository standards, Markdown/link/diagram checks; documentation tools when artifact requested | Cross-link canonical specs; avoid duplicate sources of truth |
-| Expo/React Native (Phase 1.1 shell exists; future slices gated) | Check actual package versions and Expo/React Native official docs; matching specialized skill if available | No new app implementation without slice-specific owner approval; both platforms reviewed |
-| Supabase Auth / Edge Functions (future) | **Use the Supabase skill when available**, consult current Supabase docs/changelog and connected project tools | Client has only publishable key; secrets and privileged calls server-side |
-| Supabase Postgres/RLS (future sync only) | Supabase + Postgres best-practice skill when available; migration/RLS review | No default workout upload; owner-scoped RLS and negative tests |
-| Local SQLite / SQLCipher (future) | Verify Expo SQLite native-build feasibility, encryption and OS secure-key lifecycle using current docs | Never promise encryption before native verification |
-| UI/accessibility (future) | [Design rules](DESIGN.md), visual/a11y QA and appropriate available tools | Preserve non-visual UI by default; verify real devices/screens |
-| AI plan generation (later) | Versioned contract/security evaluation, provider-specific skill if installed | Edge Function authorization, quotas and user-reviewed local draft |
-| Drive/iCloud backup (later) | Provider-specific current docs and matching integration skill if available | Explicit opt-in, independent recovery secret and fresh-device restore test |
-
-**Rules for skill selection:**
-
-- **Do not use project-specific Tio Ledger / tio-world / unrelated-product orchestrator skills** to manage Tio Workspace. Their repositories, languages, source paths and approval models are different.
-- Do not claim a Tio Workspace-specific skill exists unless it was actually discovered. Do not install/connect a new external service or create credentials without user consent.
-- Prefer official docs and relevant specialized skill over outdated examples; validate version-sensitive API/config guidance when implementation is approved.
-- If a required skill, repo connection, test environment, simulator or native device is unavailable, state the limitation and complete only a safe, verifiable subset.
-- Record useful skill/tool choices and their actual outputs in the task/PR; don't claim a skill ran because it was listed.
+Keep all phase, privacy and approval safeguards. Never import another Tio product's orchestrator or assume a Tio Workspace-specific skill exists. Do not install/connect services or create credentials without owner consent. Report unavailable capabilities and actual outputs in the task/PR; use only the safe authorized subset.
 
 ## 6. Tio product invariants — never violate
 
@@ -167,15 +139,14 @@ For every actionable finding, give **severity, exact file/line when available, c
 
 ### Mandatory review-before-merge protocol
 
-- **Request one review as the default quality gate.** Preferred: GitHub Copilot/Codex review if enabled, an independent agent review, or manual repository-owner review. For sensitive Auth, local encryption, deletion, backup, RLS or remote data transfer, recommend an independent specialist security review **plus** explicit owner risk acceptance.
-- Codex may be requested with `@codex review` **only if its GitHub integration is enabled**. Copilot can be requested via the PR's `Reviewers → Copilot` when eligible, or via a supported API. Do not claim either bot is installed without proof.
-- A separate ChatGPT/agent can perform a **read-only review** using [review guide](.github/REVIEW_GUIDE.md) and post findings; identify it accurately as an AI-assisted/manual assessment, not a fabricated GitHub review.
-- **Review complete ≠ GitHub approval.** GitHub Copilot typically leaves a `COMMENT` review; Codex and ChatGPT findings are feedback. Formal `APPROVED` only exists when GitHub records it; branch rulesets and the owner's action-specific merge approval still apply.
-- For inline comments: classify `Blocking` / `Non-blocking` / `Question`, fix concrete blocking findings, link the fix commit and re-review relevant changed lines. Resolve threads only after a substantive response; don't hide findings.
-- Record reviewer identity/tool, exact reviewed head SHA or diff scope, verdict (`PASS / CHANGES_REQUESTED / INCONCLUSIVE`), review URL, open findings and whether further review is required after later pushes.
-- **No reviewer available?** Leave status `REVIEW_PENDING` rather than claiming a pass. Any owner-authorized deferral must name the specific PR, accepted risk and follow-up checkpoint; deferral does not waive formal branch protections or grant merge permission.
+- Request at least one recorded owner, genuinely separate agent or eligible Copilot/Codex review. For sensitive Auth, encryption, deletion, backup, RLS or remote transfers, recommend independent specialist security review plus explicit owner risk acceptance.
+- Use `@codex review` only with verified integration; request Copilot through eligible Reviewers/API. Do not invent bot availability. Separate read-only assessments follow the [review guide](.github/REVIEW_GUIDE.md), identify their reviewer/type accurately and never fabricate approval.
+- Review completion or bot/AI COMMENT is not formal GitHub APPROVED. Verify the actual recorded state; required checks, branch rules and separate owner merge authorization still apply.
+- Classify inline findings Blocking / Non-blocking / Question. Fix concrete blockers, reply with fix commit/validation and resolve only after substantive verification. Re-review affected lines after material pushes; do not hide findings.
+- Record reviewer/tool, exact reviewed HEAD or diff scope, verdict (PASS / CHANGES_REQUESTED / INCONCLUSIVE), URL, open findings and further-review need.
+- No reviewer means REVIEW_PENDING. A deferral must explicitly name the PR, accepted risk and follow-up checkpoint; it waives neither formal protections nor merge permission.
 
-[Manual / AI review guide](.github/REVIEW_GUIDE.md) · [PR review workflow](docs/11-PR-REVIEW-WORKFLOW.md)
+[Review workflow](docs/11-PR-REVIEW-WORKFLOW.md)
 
 ## 11. Validation matrix — honest evidence only
 
@@ -221,6 +192,7 @@ Before ending work, provide a brief, evidence-based handoff:
 3. **Limits:** what was not checked, pending reviews or security/product decisions.
 4. **Authorization:** what is approved, merely proposed, or **not** approved.
 5. **Next action:** one concrete, authorized step; do not promise asynchronous work.
+6. **Project tracking:** sanitized alias plus permitted public Issue/PR and Project landing-page references, verified sync time/field summary, gates and result. No private identifiers/deep links in public receipts; use `PROJECT_SYNC_PENDING` with recovery action when unavailable.
 
 **Stop-and-escalate triggers:** unexpected private data exposure, destructive migration, user-account isolation risk, encryption/recovery ambiguity, unconsented cloud upload, changed auth/trust model, production-cost commitment, conflicting implementation owners, or missing approval for a new scope.
 
@@ -234,4 +206,15 @@ Before ending work, provide a brief, evidence-based handoff:
 - Do not add AI `Co-Authored-By`, `Signed-off-by`, `Assisted-by`, `Generated with/by`, `AI-assisted` or comparable credits in commits, PR text, squash messages or release notes. Preserve legitimate human co-authors, true author/committer identity and required human sign-offs.
 - Before push, inspect every new commit message and trailer; before owner-approved squash/merge, inspect the entire final subject and body. For enforced scans, follow [commit attribution guard](docs/26-COMMIT-ATTRIBUTION-GUARD.md). An agent must never bypass, disable or tamper with validation, GitHub App checks or branch rules.
 - An exception requires **explicit owner permission for the exact PR** and the documented owner-controlled mechanism, never self-approval. Do not rewrite published `main` or feature-branch history without separate approval.
-- **Enforcement is currently pending:** a policy file and advisory CI check alone do not prevent merges. Do not claim a non-bypassable guard until the App-owned required check, strict `main` rules and live positive/negative tests are verified.
+- **Verified 2026-12-02:** active Main Protection ruleset `27218050` requires strict App-owned `Commit attribution guard` (App ID `5032971`), one approval and resolved threads; bypass actors are empty. The App check actively blocks PR #64 protected-file changes without exact-HEAD owner/admin approval. Enforcement is active; historical clean/bad tests do not close outstanding stale-head, spoofed-check and integrity adversarial verification. Do not claim exhaustive or non-bypassable protection; recheck live state.
+
+## 16. Mandatory GitHub Project tracking
+
+Follow [Project #6 operations](.github/PROJECTS.md); this file remains the operating contract. Tracking grants no implementation, merge, deployment, security acceptance or private-data publication authority.
+
+- At startup verify scope, owner, HEAD/worktree, live Issue/PR and Project access. Search all active/archived items by live content identity before adding anything; incomplete discovery means no new item.
+- Synchronize verified lifecycle transitions and pre-handoff. Maintain Status, Priority, Area, Phase, Environment, Risk, Approval and Evidence using current schema; preserve owner decisions and record readback.
+- Use raw private Project/item/field/view/workflow/draft IDs only transiently for authorized API operations. Public files, PR descriptions, comments and receipts must contain sanitized aliases, permitted public Issue/PR links, approved Project landing-page references and minimal verification summaries. Never persist private IDs, item/deep URLs, private bodies, evidence locators or operational details. Do not encode/hash private IDs as public aliases.
+- One implementation owner updates a slice; read-only reviewers only report discrepancies. No overlapping writes. Security blockers outrank automation; Issue #63 stays OPEN/Blocked with non-closing Refs. Merged PRs enter Verification or retain Blocked, never automatic Done.
+- Done requires applicable acceptance evidence, independent review, validation/post-merge checks and separate owner decisions. Offline tests, cleanup and merges do not clear hosted, installer, provenance or security gates.
+- Missing access/schema/ownership/safe destination/readback means `PROJECT_SYNC_PENDING`: record sanitized attempt/time, blocker and recovery; do not claim Complete. Rediscover before retry. No credential/scope/App changes or privileged automation under this policy.
