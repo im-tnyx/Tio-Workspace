@@ -261,3 +261,12 @@ flowchart TD
 ## Scoped validation reference
 
 The normative [validation matrix remains in protected AGENTS.md](../AGENTS.md#11-validation-matrix--honest-evidence-only). This unprotected operations guide cannot change or waive its Auth/session, account-isolation, encryption, recovery or other minimum checks. Changing protected policy still requires the existing exact-PR/HEAD integrity approval. No guard-path coverage was added or assumed for this guide.
+
+
+## Owner-scoped Codex/manual rollout closeout - 2026-12-02
+
+[Owner decision](https://github.com/im-tnyx/Tio-Workspace/pull/65#issuecomment-7337763936): Codex is active primary; Claude/Cursor DEFERRED_BY_OWNER / RUNTIME_UNVERIFIED, with governance verification on future first use. Compatibility instructions/configuration remain intact; no activation or credit/subscription change. Copilot review is supplemental unless an applicable gate explicitly requires it.
+
+PR #65 merged at `b3da8ef5ce75fa3925ab05d89f8c93723cb0329b`; all four actual post-merge workflows succeeded. Explicit instruction reading and observed manual Project operations have evidence; automatic filesystem loading/synchronization and untested advanced automation behavior remain UNVERIFIED. Advanced automation acceptance is required before that separately approved capability is enabled or expanded; scoped documentation completion cannot clear separate Auth, provenance, installer or guard adversarial gates.
+
+Reconcile the [governance task](../.ai/tasks/docs/local-20261202-github-project-governance.md) and exact readback before acceptance/archive. Prior pre-owner-scope blocker statements remain historical. Issue #63 must stay OPEN/Blocked; do not infer Done or security acceptance from merge/cleanup.
