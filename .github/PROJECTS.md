@@ -15,7 +15,7 @@
 
 ## Verified baseline and configuration inventory
 
-Audit date: **2026-12-02**. The bounded audit receipt is [the governance task](../.ai/tasks/docs/local-20261202-github-project-governance.md). Refresh this inventory when access changes; do not treat the requested configuration below as observed.
+Audit date: **2026-12-02**. The bounded audit receipt is [the governance archive proposal](../.ai/archive/2026/local-20261202-github-project-governance.md). Refresh this inventory when access changes; do not treat the requested configuration below as observed.
 
 | Surface | Observed result |
 |---|---|
@@ -38,7 +38,7 @@ PR #64 merged at `3ef86e53956b9c209d7ad766019630a68ea5651f`; all four applicable
 
 Current complete readback preserves all 29 existing items, zero archived items, 24 field definitions including eight governance fields, ten views and three enabled workflows. Existing item values, field definitions, views and workflow flags match the prior verified snapshot. PR #64 now has Status Verification, Approval Approved and Evidence Offline Verified; Issue #63 stays OPEN/Blocked. The older Blocked/pending-review rows below are historical pre-merge observations, not current PR #64 status.
 
-Acceptance remains incomplete: fresh-host checks and controlled automation behavior are not established by policy/configuration files. Keep the [governance task](../.ai/tasks/docs/local-20261202-github-project-governance.md) active, preserve its current pointer, and defer archive/Done until applicable gates pass. A focused documentation follow-up PR is authorized; merge and privileged/live synthetic tests require separate owner authorization.
+Historical pre-owner-scope assessment: fresh-host checks and controlled automation behavior were not established by policy/configuration files. The owner subsequently accepted the narrower Codex explicit-loading/manual Project scope, with Claude/Cursor DEFERRED_BY_OWNER and untested capabilities UNVERIFIED. The [governance archive proposal](../.ai/archive/2026/local-20261202-github-project-governance.md) is in PR #66; it is effective only after separate review/merge authorization, successful CI and post-merge Project readback. No Project Done transition is justified before those gates. Privileged/live synthetic tests require separate owner authorization.
 
 ### Verified schema/view summary
 
@@ -261,3 +261,12 @@ flowchart TD
 ## Scoped validation reference
 
 The normative [validation matrix remains in protected AGENTS.md](../AGENTS.md#11-validation-matrix--honest-evidence-only). This unprotected operations guide cannot change or waive its Auth/session, account-isolation, encryption, recovery or other minimum checks. Changing protected policy still requires the existing exact-PR/HEAD integrity approval. No guard-path coverage was added or assumed for this guide.
+
+
+## Owner-scoped Codex/manual rollout closeout - 2026-12-02
+
+[Owner decision](https://github.com/im-tnyx/Tio-Workspace/pull/65#issuecomment-7337763936): Codex is active primary; Claude/Cursor DEFERRED_BY_OWNER / RUNTIME_UNVERIFIED, with governance verification on future first use. Compatibility instructions/configuration remain intact; no activation or credit/subscription change. Copilot review is supplemental unless an applicable gate explicitly requires it.
+
+PR #65 merged at `b3da8ef5ce75fa3925ab05d89f8c93723cb0329b`; all four actual post-merge workflows succeeded. Explicit instruction reading and observed manual Project operations have evidence; automatic filesystem loading/synchronization and untested advanced automation behavior remain UNVERIFIED. Advanced automation acceptance is required before that separately approved capability is enabled or expanded; scoped documentation completion cannot clear separate Auth, provenance, installer or guard adversarial gates.
+
+Reconcile the [governance archive proposal](../.ai/archive/2026/local-20261202-github-project-governance.md) and exact readback after PR #66 merge before applicable Project Done transitions. The prior rejected Done mutation did not execute or get bypassed. Issue #63 must stay OPEN/Blocked; no Auth/security acceptance follows from documentation merge.
