@@ -8,7 +8,7 @@
 3. Load only relevant [core summaries](README.md) and canonical documents.
 4. Select specialized skills/tools by actual task: read installed skill instructions, never assume connection or wrong-project tools.
 5. Verify approved scope, owner and remaining privacy/security constraints.
-6. Discover the existing [Project #6](../../.github/PROJECTS.md) item and actual fields/options; verify access and record item ID, Issue/PR links and sync result. Read-only reviews report differences without writes.
+6. Discover the existing [Project #6](../../.github/PROJECTS.md) item and actual fields/options; verify access and record a sanitized alias, permitted public Issue/PR links and sync summary. Private IDs are transient API inputs only; read-only reviews report differences without writes.
 
 ## Single owner and reviewers
 - One active primary objective and one **Implementation owner** per slice.
@@ -32,6 +32,7 @@
 ## Task records and post-merge
 - Use [task guide](../tasks/README.md) and [template](../tasks/TEMPLATE.md).
 - Keep context short and evidence-based; no transcripts, copied specs, secrets or raw command dumps.
+- Apply [public receipt sanitization](../../.github/PROJECTS.md#public-receipt-sanitization): no raw private Project identifiers, item/deep URLs, bodies, evidence locators or operational details in public files/PR descriptions/comments. Use aliases and permitted references; do not encode/hash IDs as a substitute. Scan all changed receipts before commit/publication and preserve historical-exposure limitations.
 - Record exact checks performed, skipped validation, independent/self/automated review status and one next action.
 - Before handoff reconcile actual Project Status, Priority, Area, Phase, Environment, Risk, Approval and Evidence with the task/Issue/PR. Record the last successful sync separately from a failed attempt. Prevent duplicates through complete active/archived discovery.
 - After a verified merge, follow the [safe local Git sync guide](../../.github/POST-MERGE-SYNC.md) to refresh a **clean** `main` with `--ff-only`; never overwrite local work, force-delete PR branches or treat a squash PR head as the merge commit.

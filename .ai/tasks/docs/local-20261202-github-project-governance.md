@@ -6,9 +6,9 @@
 | Objective | Establish one canonical Project tracking procedure integrated with existing approval, review and task lifecycle gates |
 | Implementation owner | Codex root, authorized documentation/Project governance slice only |
 | Previous agent | None for this slice; no transfer of Auth implementation ownership |
-| Last commit agent | Codex root; `db08ed42bd6ecf6c36ad56751588b8966f28219b` verified before this authenticated reconciliation receipt; final HEAD is recorded on the PR |
+| Last commit agent | Codex root; `ceb03cabeac5cc551deb5bb965c70a8b0f973610` verified before this privacy correction; new full HEAD and check results will be recorded on PR #64 |
 | Tracking / approval | Owner's 2026-12-02 pasted “GitHub Project Governance & Multi-Agent Setup” request in the current chat; documentation changes, focused branch/PR and bounded Project reconciliation authorized |
-| Project item | Existing PR #64 item `PVTI_lAHOEDS0mc4BuHfhzhNpXyM` in [private Project #6](https://github.com/users/im-tnyx/projects/6); reused, no new item |
+| Project item | Sanitized alias: PR #64 tracking item in [Project #6](https://github.com/users/im-tnyx/projects/6); existing item reused, no new item |
 | Linked Issue / PR | [Draft PR #64](https://github.com/im-tnyx/Tio-Workspace/pull/64); Refs [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63), a separate security gate that remains open/Blocked |
 | Project Status / prior stage | Blocked; prior observed stage Backlog; reviewable PR is held by required guard/formal-review prerequisites |
 | Priority / Area / Phase / Environment | P1 / Docs / Phase 0 / Local; verified from existing PR #64 item after reconciliation |
@@ -71,7 +71,7 @@ The nine live Status options include the actual label **In Review**, plus Ready 
 
 ### Workflow reconciliation
 
-Authenticated Chrome UI and GraphQL verified Auto-add ON, sub-issue auto-add ON, Item added ON → Backlog, Auto-close OFF, issue-status sync OFF, Auto-archive unconfigured/OFF, Item closed OFF and PR linked OFF. Auto-add is restricted to Tio-Workspace with `is:issue,pr is:open`. Other review/reopen workflows are not configured/enabled.
+Authenticated Chrome UI and GraphQL verified Auto-add ON, sub-issue auto-add ON, Item added ON → Backlog, Auto-close OFF, issue-status sync OFF, Auto-archive unconfigured/OFF, Item closed OFF and PR linked OFF. Auto-add was verified scoped to this repository; private filter details are omitted. Other review/reopen workflows are not configured/enabled.
 
 The existing **Pull request merged → Verification** rule was ON and unconditional; editing exposed no Blocked-preservation condition. It was disabled under the owner's explicit requirement that automation not overwrite security blockers. UI and API readback confirm OFF; enabled count is now three rather than four. Manual post-merge reconciliation must set Verification or retain Blocked. No synthetic merge/closure event was executed; this is configuration evidence, not an end-to-end event test.
 
@@ -108,3 +108,15 @@ The existing **Pull request merged → Verification** rule was ON and unconditio
 ## Handoff
 
 Next authorized action after publishing this receipt: request `im-tio` review of the new exact HEAD and obtain owner/admin final-HEAD integrity approval through the existing trusted mechanism. Re-read the existing Project item before handoff and preserve Blocked until prerequisites are resolved. Project metadata synchronization is verified; overall delivery remains REVIEW with private-provenance acceptance limitations. Merge requires separate owner authorization; no Auth readiness, installer acceptance or deployment is inferred.
+
+## PR #64 privacy remediation — 2026-12-02
+
+- The latest [Advanced Security finding](https://github.com/im-tnyx/Tio-Workspace/pull/64#discussion_r4765073630) correctly identified a raw private item identifier in the public task row. The row now uses the sanitized alias **PR #64 tracking item** and the approved Project #6 landing page, preserving existing-item reuse without exposing its API identity.
+- Root cause: task/PR/post-merge templates requested item IDs or deep links without distinguishing transient API inputs from public receipts. The contract, canonical guide, templates, workflow summary and applicable review/post-merge guides now require sanitized aliases/permitted public references and exclude raw private identifiers, private deep links, sensitive metadata and operational details. IDs must not be encoded/hashed into public aliases.
+- The complete 15-file Markdown scope is being audited, including examples and receipt text. Private view/filter/schema snapshots were reduced to verification summaries; production-target references in the current pointer were sanitized without changing Auth scope/status. Public ruleset/App identities and public commit/review references remain permitted evidence.
+- `AGENTS.md` was compacted by moving the unchanged tool-routing detail, bootstrap diagram and scoped validation matrix into the existing canonical Project guide. Mandatory rules remain in the root contract and require those linked procedures. Active App-owned enforcement is distinguished from outstanding adversarial verification; no protection or workflow setting was changed by remediation.
+- Latest-tree removal does **not** erase the identifier's earlier occurrence in published Git history or existing review text/copies. No rebase, amend, force-push, history rewrite or purge was performed; any such action requires separate owner authorization.
+- Baseline verified before correction: 29 existing Project items, three enabled workflows, PR #64 Blocked and Issue #63 OPEN/Blocked. Preserve them through handoff; no new PR/item or runtime/Auth/Supabase/privileged-automation work is authorized.
+- Correction validation: all 15 current-tree Markdown files audited; 227 relative links and 14 relative anchors resolve, code fences balance, private-ID/deep-URL and sensitive-pattern checks pass, including eight matcher controls. The semantic audit retains only approved aliases/public references/policy vocabulary and summaries; logical reviewer task names are not filesystem evidence locators. `git diff --check` passes. These checks describe the corrected tree, not historical erasure or exhaustive secret detection.
+- `AGENTS.md`: 32,291 → 28,350 committed-text bytes, with 4,418 bytes below the default 32 KiB limit. Exact moved routing/matrix/diagram content was compared against the previous commit; only the relocated Design link changed. This is measured file headroom, not an end-to-end instruction-loader test or a change to its configured limit.
+- Independent complete committed-diff review, final-range attribution and hosted check readback remain pending at this receipt's creation. The final full commit SHA, actual hosted checks, substantive thread reply/resolution and new exact-HEAD `im-tio` review request will be recorded on the existing PR after verification; no self-authored future SHA or passing scan is invented here.

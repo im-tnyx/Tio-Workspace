@@ -74,14 +74,15 @@ See [review guide](REVIEW_GUIDE.md) and [PR review workflow](../docs/11-PR-REVIE
 
 Follow [Project operations](PROJECTS.md). Tracking does not grant merge, deployment or security acceptance.
 
-- [ ] Existing active/archived Project item discovered without duplicates; item URL/stable ID recorded
+- [ ] Existing active/archived Project item discovered without duplicates; sanitized alias plus permitted public Issue/PR and approved Project landing-page reference recorded
 - [ ] Status, Priority, Area, Phase, Environment, Risk, Approval and Evidence compared with actual task/Issue/PR
 - [ ] Pre-handoff synchronization read back with actor/timestamp, or `PROJECT_SYNC_PENDING` with exact blocker/recovery recorded
 - [ ] Gated Issues use non-closing references; Issue #63 remains open/Blocked while readiness is incomplete
 - [ ] Merge leads to Verification or Blocked; Done requires applicable acceptance, review, validation and separate owner decisions
 - [ ] Post-merge Project reconciliation assigned; private evidence remains private
+- [ ] Public diff and PR body contain no raw private Project identifiers, item/deep URLs, private bodies, evidence locators or operational details; API identifiers used only transiently, never encoded/hashed as aliases
 
-**Project item / last successful sync:**
+**Sanitized Project alias / last successful sync:**
 
 **Latest attempt / sync result / pending fields:**
 

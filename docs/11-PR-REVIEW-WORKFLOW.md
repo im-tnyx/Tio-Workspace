@@ -30,7 +30,7 @@ flowchart LR
 - Verify local links, Markdown rendering, Mermaid syntax, examples and changed file list.
 - Scan diff for credentials, generated personal data and misleading implementation claims.
 - Identify rollout/rollback path for risky approved implementation changes.
-- Discover/reuse the existing [Project item](../.github/PROJECTS.md), record its stable ID and verified fields, and synchronize before handoff. Missing access/readback means `PROJECT_SYNC_PENDING`; read-only reviewers report discrepancies without writes.
+- Discover/reuse the existing [Project item](../.github/PROJECTS.md), record a sanitized alias and verified field summary, and synchronize before handoff. Raw private IDs are transient API inputs only; scan public files and PR descriptions under [Project sanitization](../.github/PROJECTS.md#public-receipt-sanitization). Missing access/readback means `PROJECT_SYNC_PENDING`; read-only reviewers report discrepancies without writes.
 
 ## 02 · PR description contract
 
