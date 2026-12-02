@@ -2,30 +2,34 @@
 
 | Field | Value |
 |---|---|
-| Status | Ready for Review; Project metadata SYNCED; overall REVIEW with formal review, protected-file approval and private acceptance follow-up pending |
+| Status | In Progress - PR #64 merged and technical post-merge checks PASS; governance acceptance incomplete. Task remains active, not archived; Project Verification. |
 | Objective | Establish one canonical Project tracking procedure integrated with existing approval, review and task lifecycle gates |
 | Implementation owner | Codex root, authorized documentation/Project governance slice only |
 | Previous agent | None for this slice; no transfer of Auth implementation ownership |
-| Last commit agent | Codex root; owner-attributed replacement `76d84b7023d0f11c5927f81eed6024ae75adbb07` verified before this review follow-up; final full HEAD/check results are recorded on PR #64 |
-| Tracking / approval | Owner's 2026-12-02 pasted “GitHub Project Governance & Multi-Agent Setup” request in the current chat; documentation changes, focused branch/PR and bounded Project reconciliation authorized |
+| Last commit agent | Codex root; reviewed PR HEAD `1fb33a1316cfccaaab4dc070a7d19bce5d307464`; GitHub squash merge `3ef86e53956b9c209d7ad766019630a68ea5651f`. The follow-up full HEAD and actual checks are recorded on its PR after publication; these PR #64 SHAs remain historical references. |
+| Tracking / approval | Owner post-merge closeout and governance acceptance request on 2026-12-02 authorizes a focused follow-up documentation PR; merge of that PR remains separately gated |
 | Project item | Sanitized alias: PR #64 tracking item in [Project #6](https://github.com/users/im-tnyx/projects/6); existing item reused, no new item |
-| Linked Issue / PR | [Draft PR #64](https://github.com/im-tnyx/Tio-Workspace/pull/64); Refs [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63), a separate security gate that remains open/Blocked |
-| Project Status / prior stage | Blocked; prior observed stage Backlog; reviewable PR is held by required guard/formal-review prerequisites |
+| Linked Issue / PR | [Merged PR #64](https://github.com/im-tnyx/Tio-Workspace/pull/64); Refs [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63), which remains OPEN/Blocked |
+| Project Status / prior stage | Verification; previously Blocked, then Awaiting Owner Approval after technical gates passed. No automatic Done transition. |
 | Priority / Area / Phase / Environment | P1 / Docs / Phase 0 / Local; verified from existing PR #64 item after reconciliation |
-| Risk / blockers | Medium; protected AGENTS/PR-template changes need owner/admin exact-PR-and-HEAD guard approval; formal review and owner merge authorization pending |
-| Approval reference | Current written owner request, Phases A–F; privileged automation and credentials expressly excluded |
-| Evidence reference | Evidence = Offline Verified for documentation/local checks only; Approval = Pending. Sanitized audit below and [Project guide](../../../.github/PROJECTS.md); no new security acceptance |
-| Last successful Project sync | 2026-12-02T05:09:44Z, actor im-tnyx via authorized Codex root reconciliation; all 46 intended updates read back |
-| Latest sync attempt / result | 2026-12-02T05:09:44Z; SYNCED for bounded metadata/descriptions; initial PROJECT_SYNC_PENDING history retained below |
-| Pending reconciliation / next authorized action | Reverify final PR HEAD/checks and obtain independent review; owner-controlled private provenance acceptance and exact-HEAD guard approval remain separate prerequisites |
-| Branch / inspected base | `docs/github-project-governance` / `bfff671d0b36a445bdee592a6e5b2124fd675779` |
+| Risk / blockers | Medium; PR #64 merge gates satisfied. Fresh-host loading, controlled automation tests and separate private/security acceptance remain incomplete; archive and Done deferred. |
+| Approval reference | PR #64 owner merge/cleanup authorization and current focused follow-up PR authorization; no new merge, privileged automation, synthetic live-resource tests or Auth authorization |
+| Evidence reference | Evidence = Offline Verified; Approval = Approved for the documentation slice only. [Project guide](../../../.github/PROJECTS.md); no hosted security acceptance. |
+| Last successful Project sync | 2026-12-02T06:16:13Z; PR #64 Status Verification and Approval Approved read back; 29 items preserved |
+| Latest sync attempt / result | 2026-12-02 acceptance readback: PR #64 Verification/Approved/Offline Verified; Issue #63 OPEN/Blocked; all 29 existing items and values, 24 field definitions, 10 views and workflow flags unchanged from prior verified snapshot |
+| Pending reconciliation / next authorized action | Review the focused closeout PR on `tnyx/docs-governance-closeout`; verify fresh-host and automation acceptance gaps before archival/Done. Owner separately authorizes any live synthetic test or merge. |
+| Branch / inspected base | `tnyx/docs-governance-closeout` from verified main `3ef86e53956b9c209d7ad766019630a68ea5651f`; merged PR #64 topic deleted locally/remotely |
 | Created / updated | 2026-12-02 |
 
-## Scope and boundaries
+## Historical scope and boundaries
 
 In scope: required Project policy/guide, task fields and state mapping, PR/post-merge integration, minimal agent loading references, live Project audit/reconciliation and a reviewable PR. No new Auth, installer, hosted probe, migration, Supabase configuration, RLS, deployment, credential, App installation, privileged workflow, branch deletion or merge. The owner separately supplies any Project access; the agent does not change credentials/scopes.
 
 Keep [AGENTS.md](../../../AGENTS.md) authoritative. Read [workflow rules](../../core/workflow-rules.md), [PR workflow](../../../docs/11-PR-REVIEW-WORKFLOW.md), [post-merge](../../../.github/POST-MERGE-SYNC.md), [DoD](../../../docs/15-DEFINITION-OF-DONE.md) and [documentation standards](../../../docs/13-DOCUMENTATION-STANDARDS.md).
+
+## Historical execution receipts
+
+The following sections preserve earlier observations and authorization boundaries at their recorded stages. The final closeout receipt below supersedes their pending-review, Draft and no-merge statements for PR #64 only. It does not reopen Auth or private-evidence acceptance.
 
 ## Initial audit
 
@@ -130,3 +134,60 @@ Next authorized action after publishing this receipt: request `im-tio` review of
 - Publication must use an exact lease against the authorized old remote HEAD; any new writer invalidates that operation and requires reconciliation. The new documentation fixes are an ordinary descendant commit, not a rewrite of another published commit. All new commits use only the owner's attribution.
 - Follow-up validation: complete current 15-file Markdown scope, 225 relative file links, 13 anchors, code fences, privacy/sensitive-pattern scan and `git diff --check` PASS. The normative root matrix exactly matches its pre-compaction protected source. Older 227-link/14-anchor and 28,350-byte measurements above describe the prior correction, not the final tree.
 - Final committed-diff re-review, exact-HEAD attribution/check readback and verified substantive responses are recorded on PR #64 after this receipt. Older review/scan passes do not cover the new HEAD. Keep PR #64 Blocked and Issue #63 OPEN/Blocked; no trusted approval variable, merge, Auth/Supabase/probe or privileged automation is authorized.
+
+
+## Final merge and post-merge receipt - 2026-12-02
+
+- Owner separately authorized merge and scoped local/remote topic cleanup. GitHub confirms [PR #64](https://github.com/im-tnyx/Tio-Workspace/pull/64) squash-merged at 2026-12-02T06:11:32Z, commit `3ef86e53956b9c209d7ad766019630a68ea5651f`, parent `bfff671d0b36a445bdee592a6e5b2124fd675779`. The entire merge tree equals reviewed HEAD `1fb33a1316cfccaaab4dc070a7d19bce5d307464` (`git diff --exit-code` PASS).
+- `im-tio` formally [APPROVED the exact reviewed HEAD](https://github.com/im-tnyx/Tio-Workspace/pull/64#pullrequestreview-6145568249); all four review threads resolved. The required [Commit attribution guard](https://github.com/im-tnyx/Tio-Workspace/runs/143253382098) succeeded from App ID `5032971`. Main Protection remained active/strict with empty bypass actors. The code-owner rule flag is enabled, but no recognized CODEOWNERS file exists; no additional named-owner approval is claimed.
+- All four merge-SHA workflows completed SUCCESS: [post-merge attribution audit](https://github.com/im-tnyx/Tio-Workspace/actions/runs/46822719573), [PostgreSQL parity](https://github.com/im-tnyx/Tio-Workspace/actions/runs/46822719475), [attribution fixtures](https://github.com/im-tnyx/Tio-Workspace/actions/runs/46822719388) and [Push on main](https://github.com/im-tnyx/Tio-Workspace/actions/runs/46822718387). No successful CI was rerun for this closeout.
+- Owner confirmed removal of the temporary exact-HEAD integrity approval; its previously readable exact endpoint returned HTTP 404 afterward. The agent did not modify trusted variables or permanent controls.
+- Clean local `main` and `origin/main` equal the merge SHA after fast-forward-only sync. Merge ancestry, `git show --check`, `git diff --check` and merge-tree equality PASS. Only the verified merged topic was deleted locally and remotely. Four historical local branches, private evidence and unrelated work were preserved.
+- Final reviewed 15-file scope: 225 relative file links, 13 anchors, balanced fences and private-ID/deep-URL/sensitive-pattern checks PASS. Root AGENTS.md remains 28,667 bytes with the protected normative validation matrix intact. Independent complete-diff assessment PASS; formal review is separately linked above. GitHub-rendered root validation table and Project guide/Mermaid output were inspected after merge. Fresh-host acceptance is reported separately below; the earlier merged receipt did not establish it.
+- Project readback: PR #64 tracking item = Verification / P1 / Docs / Phase 0 / Local / Medium / Approved / Offline Verified. Issue #63 = OPEN/Blocked, with Approval/Evidence Pending. All 29 items, ten views and three enabled workflows retained. No duplicate item or premature Done transition.
+- Latest-tree sanitization does not erase the earlier identifier occurrence in Git history or existing copies/review text. No additional history rewrite or purge was performed.
+- The owner subsequently authorized a focused documentation follow-up PR. Acceptance is still incomplete, so this record stays under active tasks and the current pointer remains linked. No archival or Done transition is made; the follow-up PR has no merge authorization.
+
+## Governance acceptance roadmap - proposed follow-ups
+
+| Area | Verified now | Remaining acceptance evidence / owner decision |
+|---|---|---|
+| Codex, Claude, Cursor, Copilot startup | Canonical root and scoped adapters/procedures present; Claude adapter inert | Fresh isolated host sessions must demonstrate trusted source loading and applicable Project guidance. Existing session receipt is insufficient. |
+| Mandatory Project lifecycle | Manual discovery, deduplication, field updates and readback demonstrated | Exercise planning, execution, blocker, review, merge and acceptance transitions with explicit ownership; do not claim automatic enforcement. |
+| Controlled automation | Three existing workflows enabled; unconditional merge transition disabled | Separately authorize synthetic non-production event tests; no privileged automation implementation is approved. |
+| Duplicates and blockers | Complete current active/archived discovery; 29 items retained; Issue #63 preserved | Negative tests for duplicate/replayed events, archived matches, blocked merges and gated Issue closure; preserve explicit owner decisions. |
+| Sync failure and recovery | Historical partial-write readback and remaining-only retry verified 46/46 | Controlled failure/replay/conflicting-write tests; compare current fields before retry and retain PROJECT_SYNC_PENDING on uncertain readback. |
+| Historical local branches | Four branches inventoried and retained | Read-only patch-equivalence/unique-work reconciliation, then separate branch-specific owner disposition. |
+| Commit Attribution Guard | App-owned strict required check active; exact-head owner mechanism exercised | Stale-head, spoofed-check and integrity adversarial tests remain outstanding; no exhaustive or non-bypassable claim. |
+| Auth and production readiness | Canonical hosted verification remains 5/18; Issue #63 OPEN/Blocked | Immediate invalidation, atomic conditional deletion, installer/fsync and evidence-provenance/independent acceptance remain unresolved. Further LIVE BLOCKED; Production Real Auth STRICT NO-GO. No probes or infrastructure changes authorized. |
+
+Future archival requires the applicable governance acceptance gates and verified Project reconciliation. It must not imply acceptance of separate Auth/private evidence or permission to implement automation.
+
+
+## Current governance acceptance audit - 2026-12-02
+
+Fresh Codex assessment: FAIL for stale continuity in merged main; PASS for explicit policy reading/comprehension. This PR proposes the continuity correction only. The protected root Section 15 conditional example records PR #64 guard behavior at its dated verification, not a new unresolved merge gate; its normative protection is unchanged. Cursor review-policy wording is not proof of service enablement. Fresh-host filesystem loading and automatic tracking remain unproved.
+
+| Check | Outcome | Evidence / limit |
+|---|---|---|
+| Post-merge synchronization | PASS | Clean main fast-forward-only sync; local and remote main equal merge SHA; four historical branches preserved. |
+| Main Protection / temporary approval | PASS | Active strict App-owned check, empty bypass actors; trusted environment readable and exact temporary variable endpoint HTTP 404. |
+| Project preservation / tracking | PASS for current manual operations | Complete active/archived query: 29 existing items, zero archived, 24 field definitions including eight governance fields, ten views, three enabled workflows. All existing item values, fields, views and workflow flags equal the prior verified snapshot. PR #64 remains Verification; Issue #63 OPEN/Blocked. |
+| Codex fresh invocation | PASS for explicit source reading/comprehension; local loader UNVERIFIED | Codex CLI 0.162.1 fresh ephemeral read-only invocation explicitly read 16 public files through the GitHub connector pinned to merge SHA. It identified stale current/task receipts independently. Root/personal instructions were already supplied in conversation context, so filesystem auto-loading is not proved. Local launcher failed before commands ran; host hook attempts also failed. No Project operation or live-resource write was performed. |
+| Claude fresh invocation | BLOCKED | Claude Code 2.1.207 was invoked fresh with Read/Grep/Glob only, Bash/Edit/Write denied, slash commands and external MCP disabled, and no session persistence. It returned API 400, `Credit balance is too low`, before any model tokens or file inspection. No authentication or plan change attempted. |
+| Cursor fresh session | UNVERIFIED | Cursor command not available in current command discovery and no Cursor window in the native window inventory. Tracked Bugbot/security instructions are configuration evidence only; no coding session, dashboard enablement or rendered host test is claimed. |
+| Copilot fresh review | BLOCKED / UNVERIFIED | Existing exact-HEAD [PR #64 review attempt](https://github.com/im-tnyx/Tio-Workspace/pull/64#pullrequestreview-6145395481) reports insufficient quota. This historical service rejection is not a completed review or a current entitlement readback. New closeout-PR review may be requested only through existing eligible integration; no quota bypass or credit purchase. |
+| Task lifecycle continuity | FAIL in merged pointer; correction proposed here | Merged current pointer/task still described Draft/pending review and a deleted branch. This focused diff reconciles those claims; original historical receipts are retained. Archive is deferred until acceptance. |
+| Automation / negative tests | UNVERIFIED | API flags plus native read-only UI verify the three enabled workflow configurations: sub-issue addition, repository-scoped auto-add, and issue/PR initialization to Backlog. Issue-status sync is OFF; no workflow was edited/toggled. Browser extension access was unavailable; native UI fallback succeeded. Saved disabled flags remain unchanged; unsaved/default workflow editor behavior is not an event test. No synthetic merge, closure, replay, duplicate, archived-match, concurrent-write or readback-failure event test was run against live resources. |
+| Auth / production readiness | BLOCKED | Canonical context retains hosted verification 5/18, immediate invalidation and atomic conditional deletion UNVERIFIED, further LIVE BLOCKED and Production Real Auth STRICT NO-GO. No Auth, Supabase, RLS, credentials or infrastructure modified. |
+
+### Prioritized acceptance roadmap
+
+1. P0: preserve Issue #63 and all Auth/evidence/installer blockers; owner-controlled independent evidence acceptance remains required. No hosted probe or operational change follows from this audit.
+2. P1: review this focused documentation PR; obtain exact-HEAD human approval and required checks, then separate owner merge authorization. Reconcile Project/readback at handoff; do not archive or mark Done prematurely.
+3. P1: resolve fresh-host blockers through owner-managed tooling/entitlements, then repeat minimal read-only startup tests in Codex, Claude, Cursor and Copilot. Capture actual loaded source and boundary comprehension; do not copy private session output into public receipts.
+4. P1: separately authorize controlled synthetic fixtures for duplicate/replayed/out-of-order events, archived matches, Blocked preservation, gated Issue closure, partial-write recovery and concurrency. Prefer isolated fixtures; any live-resource modification needs its exact owner-approved scope.
+5. P1: complete outstanding attribution stale-head/spoofed-check/integrity adversarial tests through a separately approved disposable scope; preserve permanent controls and owner-only exceptions.
+6. P2: inspect historical branches read-only for patch equivalence and unique work; obtain branch-specific owner disposition before deletion. No historical branch cleanup is included here.
+
+No privileged automation, synthetic live event, new credential or product implementation was introduced. Task status is In Progress and Project Verification until applicable acceptance is verified.
