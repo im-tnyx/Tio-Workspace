@@ -2,22 +2,22 @@
 
 | Field | Value |
 |---|---|
-| Status | Ready for Review; overall PARTIAL with PROJECT_SYNC_PENDING and protected-file guard approval pending |
+| Status | Ready for Review; Project metadata SYNCED; overall REVIEW with formal review, protected-file approval and private acceptance follow-up pending |
 | Objective | Establish one canonical Project tracking procedure integrated with existing approval, review and task lifecycle gates |
 | Implementation owner | Codex root, authorized documentation/Project governance slice only |
 | Previous agent | None for this slice; no transfer of Auth implementation ownership |
-| Last commit agent | Codex root; `0233b342612b99de505222113987c988c02d0bbb` verified before this delivery-receipt update; final HEAD is recorded on the PR |
+| Last commit agent | Codex root; `db08ed42bd6ecf6c36ad56751588b8966f28219b` verified before this authenticated reconciliation receipt; final HEAD is recorded on the PR |
 | Tracking / approval | Owner's 2026-12-02 pasted “GitHub Project Governance & Multi-Agent Setup” request in the current chat; documentation changes, focused branch/PR and bounded Project reconciliation authorized |
-| Project item | Discovery pending; do not create an item until complete existing/archived inventory |
+| Project item | Existing PR #64 item `PVTI_lAHOEDS0mc4BuHfhzhNpXyM` in [private Project #6](https://github.com/users/im-tnyx/projects/6); reused, no new item |
 | Linked Issue / PR | [Draft PR #64](https://github.com/im-tnyx/Tio-Workspace/pull/64); Refs [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63), a separate security gate that remains open/Blocked |
-| Project Status / prior stage | UNVERIFIED; intended governance execution stage In Progress |
-| Priority / Area / Phase / Environment | Live values UNVERIFIED; scope is documentation/governance, no production environment changes |
-| Risk / blockers | Project API initially lacks required scope; protected AGENTS/PR-template changes need owner/admin exact-PR-and-HEAD guard approval; formal review and owner merge authorization pending |
+| Project Status / prior stage | Blocked; prior observed stage Backlog; reviewable PR is held by required guard/formal-review prerequisites |
+| Priority / Area / Phase / Environment | P1 / Docs / Phase 0 / Local; verified from existing PR #64 item after reconciliation |
+| Risk / blockers | Medium; protected AGENTS/PR-template changes need owner/admin exact-PR-and-HEAD guard approval; formal review and owner merge authorization pending |
 | Approval reference | Current written owner request, Phases A–F; privileged automation and credentials expressly excluded |
-| Evidence reference | Sanitized audit below; source links in [Project guide](../../../.github/PROJECTS.md) |
-| Last successful Project sync | None verified |
-| Latest sync attempt / result | 2026-12-02T04:55:29Z; PROJECT_SYNC_PENDING — read-only capability retry still denied INSUFFICIENT_SCOPES; no mutation attempted |
-| Pending reconciliation / next authorized action | Re-query after owner supplies access; enumerate fields/views/items/workflows, then minimal authorized updates and readback |
+| Evidence reference | Evidence = Offline Verified for documentation/local checks only; Approval = Pending. Sanitized audit below and [Project guide](../../../.github/PROJECTS.md); no new security acceptance |
+| Last successful Project sync | 2026-12-02T05:09:44Z, actor im-tnyx via authorized Codex root reconciliation; all 46 intended updates read back |
+| Latest sync attempt / result | 2026-12-02T05:09:44Z; SYNCED for bounded metadata/descriptions; initial PROJECT_SYNC_PENDING history retained below |
+| Pending reconciliation / next authorized action | Reverify final PR HEAD/checks and obtain independent review; owner-controlled private provenance acceptance and exact-HEAD guard approval remain separate prerequisites |
 | Branch / inspected base | `docs/github-project-governance` / `bfff671d0b36a445bdee592a6e5b2124fd675779` |
 | Created / updated | 2026-12-02 |
 
@@ -50,7 +50,37 @@ Keep [AGENTS.md](../../../AGENTS.md) authoritative. Read [workflow rules](../../
 
 ## Project reconciliation receipt
 
-Initial and latest observed before/after: **UNVERIFIED → no writes by this task**, `PROJECT_SYNC_PENDING`. At 2026-12-02T04:55:29Z the Project query still lacks `read:project`. No live field values, workflow toggles, duplicate inventory or Project mutation are claimed. Record actual fields, item IDs, workflow settings and readback here if access becomes available. Requested targets are in [the canonical queue](../../../.github/PROJECTS.md#reconciliation-queue); private EVID-01 provenance must remain inside the owner-controlled boundary. PR creation may trigger pre-existing auto-add behavior, which cannot be confirmed without access; rediscover before any item creation.
+Initial attempt at 2026-12-02T04:55:29Z was `PROJECT_SYNC_PENDING` because the Project query lacked scope. The owner subsequently completed CLI authentication. A new API audit confirmed `im-tnyx`, private/open Project #6 and `viewerCanUpdate=true`. Explicit `ARCHIVED` plus `NOT_ARCHIVED` enumeration found 29 items, zero archived items, no duplicate content IDs/task identifiers, ten views and the existing eight single-select governance fields. PR #64 was already present from existing auto-add; it was reused.
+
+### Verified metadata reconciliation
+
+At **2026-12-02T05:09:44Z**, 41 field changes plus five private governance descriptions were verified by readback; all 29 items were retained. No item, Issue or PR was created/closed by reconciliation and no item was newly promoted to Done.
+
+| Item | Before | Verified result |
+|---|---|---|
+| SEC-05 / SEC-06 | Backlog; missing seven governance fields and descriptions | Blocked / P0 / Security / Phase 1.2 / Local / Critical / Approval Pending / Evidence Pending; objective, criteria, blockers and next action added |
+| EVID-02 | Backlog; missing fields/description | Planning / P0 / Security / Phase 1.2 / Auth-Temp / High / Approval Pending / Evidence Pending; private custody planning criteria added |
+| DOC-02 | Backlog; missing fields/description | Planning / P1 / Docs / Phase 0 / Local / Medium / Approval Pending / Evidence Pending; read-only comparison criteria, no cleanup authorization |
+| DOC-01 | Planning with existing description; Environment blank | Planning retained, Local filled; existing text preserved and scoped PR #64 reference appended |
+| PR #64 | Backlog with blank governance fields | Blocked / P1 / Docs / Phase 0 / Local / Medium / Approval Pending / Evidence Offline Verified; required guard/formal review remain pending |
+| PR #62 | Verification with existing complete fields | Unchanged; merged code does not establish installer acceptance |
+| Issue #63 | OPEN / Blocked | Unchanged; P0/Critical, Approval/Evidence Pending |
+| EVID-01 | Historical Done / Offline Verified | Unchanged; private provenance/digest/acceptance-reference metadata exists; underlying evidence was not opened or newly accepted |
+
+The nine live Status options include the actual label **In Review**, plus Ready and Awaiting Owner Approval. Guides now use those names; schema was not changed. Approval/Evidence are classifications, so exact references belong in the linked task/PR/private description rather than invented text-field values.
+
+### Workflow reconciliation
+
+Authenticated Chrome UI and GraphQL verified Auto-add ON, sub-issue auto-add ON, Item added ON → Backlog, Auto-close OFF, issue-status sync OFF, Auto-archive unconfigured/OFF, Item closed OFF and PR linked OFF. Auto-add is restricted to Tio-Workspace with `is:issue,pr is:open`. Other review/reopen workflows are not configured/enabled.
+
+The existing **Pull request merged → Verification** rule was ON and unconditional; editing exposed no Blocked-preservation condition. It was disabled under the owner's explicit requirement that automation not overwrite security blockers. UI and API readback confirm OFF; enabled count is now three rather than four. Manual post-merge reconciliation must set Verification or retain Blocked. No synthetic merge/closure event was executed; this is configuration evidence, not an end-to-end event test.
+
+### Recovery and private evidence limits
+
+- An initial automatic approval review rejected the write plan as audit-only. The original user-authored attachment's explicit Phase D targets and instruction to complete existing descriptions/custom fields were re-read (lines 156–171); the same bounded action was then accepted. No alternate identity, permission bypass or indirect execution was used.
+- The first large request returned GitHub HTTP 502. Readback identified 21 applied operations; only the remaining 25 were retried in batches of at most six. Final field/body comparisons verified **46/46**. No timeout was treated as proof of failure or success.
+- EVID-01's raw private body, operational locators, digest values and underlying evidence were not copied to the public repo/PR. Metadata presence is not artifact integrity or renewed owner acceptance. The historical Done state was retained rather than silently reaccepted; any required private confirmation remains owner-controlled and outside this task's evidence-access prohibition.
+- SEC-05/06 security remediation, DOC-02 patch equivalence and DOC-01 Auth closeout are tracked future work, not implementation completed by these metadata edits.
 
 ## Changed files
 
@@ -64,6 +94,9 @@ Initial and latest observed before/after: **UNVERIFIED → no writes by this tas
 - Runtime/device/Auth tests: not applicable to this documentation-only diff; no live probes executed.
 - Independent review: `/root/governance_review` read-only assessment of baseline HEAD plus the 15-file working diff, PASS; no blocking policy findings. The reviewer confirmed whitespace/template-copy-link fixes and the protected-file exact-HEAD approval boundary. Final policy scope SHA-256 `32d3cfcc5612e7a956a07cd3f7502b5600158232dee9b9f7aa2d3cb61791d315`. This is recorded agent feedback in the current chat, not a formal GitHub APPROVED review or hosted-configuration verification. Later substantive changes require re-review; subsequent validation/delivery receipts do not change policy.
 - Owner merge approval: not granted. Required checks and independent review remain separate gates.
+- Live review refresh: `im-tio` formally [APPROVED prior exact HEAD db08ed42bd6ecf6c36ad56751588b8966f28219b](https://github.com/im-tnyx/Tio-Workspace/pull/64#pullrequestreview-6145064004). No inline threads were open. This authenticated schema/workflow reconciliation materially updates the reviewed docs and requires a new reviewed-HEAD receipt after publication; do not carry prior approval forward. Copilot's two COMMENTED submissions report quota exhaustion, not completed technical review.
+- Authenticated follow-up validation: full 15-file PR scope remains Markdown-only; 216 relative file links, balanced fences, sensitive-pattern/machine-tool-path scan and `git diff --check` PASS. Runtime/fixture source did not change, so the previously passed 142/142 and 14/14 fixture suites were not repeated for this documentation receipt.
+- Follow-up independent assessment: `/root/governance_review` PASS on the four-file reconciliation diff from `db08ed42bd6ecf6c36ad56751588b8966f28219b`; no consequential findings. Reviewed scope SHA-256 `a348cfa8cb2d2c6e78a5c74ef532830b146bd5dfde0510291a4273803a681427`. The reviewer checked documentary consistency/links, not independent API/UI or private artifacts. New GitHub approval and protected-file exact-HEAD approval remain separate gates.
 
 ## Delivery and hosted check receipt
 
@@ -74,4 +107,4 @@ Initial and latest observed before/after: **UNVERIFIED → no writes by this tas
 
 ## Handoff
 
-Next authorized action: reverify owner-provided Project access, discover existing/archived items and reconcile only evidence-backed authorized fields/workflows; retain pending private-provenance checks. Formal `im-tio` review and owner/admin final-HEAD integrity approval remain pending. Overall status remains PARTIAL while Project settings/items and sync are unverified. Merge requires separate owner authorization; no task acceptance, Auth readiness or deployment is inferred.
+Next authorized action after publishing this receipt: request `im-tio` review of the new exact HEAD and obtain owner/admin final-HEAD integrity approval through the existing trusted mechanism. Re-read the existing Project item before handoff and preserve Blocked until prerequisites are resolved. Project metadata synchronization is verified; overall delivery remains REVIEW with private-provenance acceptance limitations. Merge requires separate owner authorization; no Auth readiness, installer acceptance or deployment is inferred.

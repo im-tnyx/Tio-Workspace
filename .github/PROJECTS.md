@@ -20,33 +20,65 @@ Audit date: **2026-12-02**. The bounded audit receipt is [the governance task](.
 | Surface | Observed result |
 |---|---|
 | Repository / local checkout | Public repository; `main` at `bfff671d0b36a445bdee592a6e5b2124fd675779`; initial worktree clean, no stash, one worktree; live `main` matched |
-| GitHub identity | Authenticated CLI account `im-tnyx`; repository admin permission is not proof of personal Project access |
-| Project API | Initial GraphQL query denied: `INSUFFICIENT_SCOPES`, missing `read:project`; Project writes unverified and not attempted |
-| Existing views and filters | **UNVERIFIED**; enumerate before changing views or claiming their names |
-| Existing fields/options | **UNVERIFIED**; the field contract below is required policy, not a claim that these fields exist |
-| Items, archived items, duplicates | **UNVERIFIED**; no remote item created on an incomplete inventory |
-| Built-in workflows | **UNVERIFIED**; inspect Workflows and Status settings in the authenticated UI before modification |
+| GitHub identity | Authenticated CLI account `im-tnyx`; after owner-completed authentication, personal Project read and bounded writes/readback succeeded |
+| Project API / visibility | Private, open Project; `viewerCanUpdate=true`. Initial missing-scope failure was superseded by the 2026-12-02 authenticated audit |
+| Existing views and filters | Ten views enumerated below; no view or filter changed |
+| Existing fields/options | All eight governance fields exist as single-select fields; options listed below; no schema changes |
+| Items, archived items, duplicates | Complete explicit `ARCHIVED` + `NOT_ARCHIVED` query: 29 items, zero archived, no duplicate content IDs or draft task identifiers; no item created |
+| Built-in workflows | Authenticated UI plus API verified; merge rule disabled to prevent unconditional overwrite of Blocked; detailed receipt below |
 | PR #62 / Issue #63 | PR merged at the `main` SHA above; Issue open with `gate:blocked`, security-review and owner-approval labels |
 | Main Protection | Ruleset `27218050` active; strict App-owned `Commit attribution guard` (`5032971`), one approval, stale approval dismissal, thread resolution, no bypass actors |
 | Existing local tracking | No Project guide/sync workflow or duplicate tracking policy found in scoped tracked files; stale Auth continuity remains a separate closeout |
 
-No live Project values or workflow changes are claimed by this baseline. The task receipt records subsequent verified synchronization, if any.
+Latest item/description readback: **2026-12-02T05:09:44Z**, 46/46 intended updates verified, item count still 29. A GitHub HTTP 502 left a partial update; field-level readback identified 21 applied operations and the remaining 25 were recovered in small idempotent batches. No successful response was assumed after the timeout. The task receipt preserves the initial denied-access history separately.
+
+### Existing views
+
+| View | Layout / filter |
+|---|---|
+| 01 Master Backlog | Table; no filter |
+| 02 Engineering Board | Board; no filter |
+| 03 Product Roadmap | Roadmap; no filter |
+| 04 Security & Identity | Table; `area:Auth,Security` |
+| 05 Supabase Backend | Table; `area:Auth,Database,Backend,Security,DevOps` |
+| 06 Mobile Development | Table; `area:Mobile,QA` |
+| 07 PR & Code Review | Table; `is:pr` |
+| 08 DevOps & Releases | Table; `area:DevOps` |
+| 09 Blockers | Table; `status:Blocked` |
+| 10 Architecture & ADRs | Table; `area:Docs` |
+
+### Existing custom field options
+
+| Single-select field | Verified options |
+|---|---|
+| Status | Backlog; Planning; Ready; In Progress; Blocked; In Review; Verification; Awaiting Owner Approval; Done |
+| Priority | P0; P1; P2; P3 |
+| Area | Mobile; Auth; Database; Backend; Security; DevOps; Docs; QA |
+| Phase | Phase 0; Phase 1.1; Phase 1.2; Phase 1.3-1.6; Phase 2; Phase 3; Phase 4 |
+| Environment | Local; Auth-Temp; Staging; Production |
+| Risk | Critical; High; Medium; Low |
+| Approval | Pending; Approved; Rejected |
+| Evidence | Pending; Offline Verified; Hosted Verified; Device Verified |
+
+Other existing planning fields are Start Date, Target Date, Estimate and Iteration, alongside built-in GitHub fields. They were not modified. Approval/Evidence classifications are not free-text receipts: store exact decision/evidence references in the authorized task, PR or private draft description. `Offline Verified` on a documentation PR covers its local checks only, never hosted Auth or acceptance of another scope.
 
 ## Lifecycle and acceptance
 
-These are the policy statuses. Map them to existing options only after readback; do not silently create/rename schema or reinterpret a materially different option. An owner decision resolves incompatible schema.
+These names match the verified live Status options. Revalidate before later writes; do not silently create/rename schema or reinterpret a materially different option. An owner decision resolves incompatible schema.
 
 | Status | Entry evidence | Next transition |
 |---|---|---|
 | Backlog | Discovered work, no execution approval | Planning after triage |
 | Planning | Objective, criteria and dependencies being prepared | In Progress only with bounded authorization |
-| In Progress | Authorized owner actively executing | Review, or Blocked on unmet prerequisite |
-| Review | Reviewable diff and recorded review request | In Progress for fixes; Verification after authorized merge |
+| Ready | Scoped prerequisites prepared and execution authorization recorded | In Progress when the authorized owner starts |
+| In Progress | Authorized owner actively executing | In Review, or Blocked on unmet prerequisite |
+| In Review | Reviewable diff and recorded review request | In Progress for fixes; Verification after authorized merge |
 | Verification | Merged result or evidence awaits applicable acceptance | Done only after all applicable gates; Blocked if a prerequisite fails |
+| Awaiting Owner Approval | Applicable technical acceptance complete; distinct owner decision remains | Proceed only after the recorded scope-specific decision; unresolved security prerequisites still mean Blocked |
 | Blocked | Explicit unresolved dependency/security/approval/evidence gate | Resume at the evidenced prior stage after authorized resolution |
 | Done | Acceptance, applicable independent review, validation and post-merge receipt complete; owner acceptance where required | Reopen at Verification/Blocked if evidence is invalidated |
 
-The ordinary path is Backlog → Planning → In Progress → Review → Verification → Done. Blocked can interrupt any stage. Record the prior stage and blocker; neither merge nor an automatic workflow clears it. Keep a merged PR's code outcome distinct from the parent security-gate Issue. Issue state, local task state and Project Status are different facts.
+The ordinary path is Backlog → Planning → Ready → In Progress → In Review → Verification → Done, with Awaiting Owner Approval when a distinct decision remains. Blocked can interrupt any stage. Record the prior stage and blocker; neither merge nor an automatic workflow clears it. Keep a merged PR's code outcome distinct from the parent security-gate Issue. Issue state, local task state and Project Status are different facts.
 
 ## Field contract and ownership
 
@@ -60,8 +92,8 @@ Read actual field types and option IDs on each reconciliation. For a missing fie
 | Phase | Accepted roadmap/approval; phase label is not implementation permission |
 | Environment | Actual evidence target, e.g. documentation, offline, disposable hosted, production; never promote one into another |
 | Risk | Owner/security assessment; unresolved Critical/High risk cannot be downgraded for progress |
-| Approval | Reference to the specific owner decision, reviewed SHA and scope; never an agent-created sign-off |
-| Evidence | Sanitized acceptance receipt, commit/check/review links and limitations; private evidence stays private |
+| Approval | Verified classification only; supporting specific owner decision, reviewed SHA and scope in the linked record; never an agent-created sign-off |
+| Evidence | Verified classification only; sanitized receipt/check/review links and limitations in the linked record; private evidence stays private |
 
 Task metadata also records Project item URL/stable ID, Issue/PR links, branch/HEAD, implementation owner, blockers, prior stage, sync time in ISO 8601 with timezone, sync result and next authorized action. Use `SYNCED` only after readback. Use `NOT_APPLICABLE_READ_ONLY` for a read-only review; use `PROJECT_SYNC_PENDING` when required writes cannot be verified. The last successful sync time remains distinct from the latest failed attempt.
 
@@ -86,7 +118,7 @@ For denied access, a timeout, deleted item, missing option or partial update: re
 
 ## Required built-in workflow configuration
 
-**Requested baseline, not yet verified live.** Inspect every enabled workflow, including workflows absent from this table. Preserve safe existing configuration. [GitHub's built-in workflow guide](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-built-in-automations) explains the settings surface; defaults are not evidence of this Project's configuration.
+**Policy targets:** the observed before/after configuration is recorded immediately below this table. Inspect every enabled workflow, including workflows absent from this table. Preserve safe existing configuration. [GitHub's built-in workflow guide](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-built-in-automations) explains the settings surface; defaults are not evidence of this Project's configuration.
 
 | Workflow / setting | Required target | Guardrail |
 |---|---|---|
@@ -99,11 +131,27 @@ For denied access, a timeout, deleted item, missing option or partial update: re
 | Sync with issue status | OFF | Project movement cannot close/reopen Issue #63 |
 | Auto-archive | OFF | Retention policy requires owner approval |
 
-If an unconditional merged → Verification rule would overwrite Blocked, **disable that rule and use manual reconciliation**, documenting the justified difference. Do not keep an unsafe rule merely to match the requested toggle. Workflows are not acceptance gates. Before changing them, capture before/after settings and verify behavior with an owner-approved non-sensitive test; never use Issue #63 as a destructive test target.
+If an unconditional merged → Verification rule would overwrite Blocked, **disable that rule and use manual reconciliation**, documenting the justified difference. Do not keep an unsafe rule merely to match the requested toggle. Workflows are not acceptance gates. Capture before/after settings for every change. Before enabling status automation, verify behavior with an owner-approved non-sensitive test; never use Issue #63 as a destructive test target.
+
+### Observed workflow reconciliation — 2026-12-02
+
+| Setting | Before | After / evidence |
+|---|---|---|
+| Auto-add | ON | ON; UI scoped to Tio-Workspace, `is:issue,pr is:open` |
+| Auto-add sub-issues | ON | ON; preserved |
+| Item added | ON → Backlog | Preserved; only issues/PRs selected |
+| Pull request merged | ON → Verification, unconditional | **OFF**; UI exposed only the status setter, no blocker condition. API readback confirms disabled; authorized manual reconciliation sets Verification or retains Blocked |
+| Auto-close | OFF | OFF; preserved |
+| Sync with issue status | OFF | OFF; authenticated UI readback |
+| Auto-archive | OFF / not configured | Preserved; no saved enabled workflow |
+| Item closed / PR linked | OFF | OFF; preserved; API readback |
+| Item reopened / code changes requested / code review approved | Not configured/enabled | Preserved; no enabled workflow instance |
+
+Enabled workflow count changed from four to three. No synthetic PR merge/closure was executed; configuration readback is not an end-to-end event test. No workflow can automatically promote a task to Done in this observed configuration. Schema and field permissions are unchanged.
 
 ## Reconciliation queue
 
-These targets come from the 2026-12-02 owner request and require current item/evidence discovery before writes. Unknown values are not invented.
+These targets come from the 2026-12-02 owner request. Metadata and descriptions were reconciled after current item discovery; security acceptance itself remains separately gated.
 
 | Existing item | Required reconciliation / acceptance |
 |---|---|
@@ -117,6 +165,10 @@ These targets come from the 2026-12-02 owner request and require current item/ev
 | Issue #63 | Open and Blocked while identity security readiness is incomplete; separate owner go/no-go remains required |
 
 Descriptions must state objective, acceptance criteria, dependencies, evidence limitations and next permitted action. If these would require inspecting prohibited private evidence, leave provenance verification pending with an owner-controlled private review step.
+
+Verified readback: SEC-05/06 = Blocked/P0/Critical; EVID-02 = Planning/P0/High; DOC-02 = Planning/P1/Medium. All four now have objective, criteria, blockers/next action and all eight governance fields, with Approval/Evidence Pending. DOC-01 stays Planning with existing text retained and a scoped governance reference appended. PR #62 stays Verification; Issue #63 stays OPEN/Blocked. PR #64 is Blocked/P1/Docs/Phase 0/Local/Medium, Approval Pending and Evidence Offline Verified because formal review and protected-file approval remain pending.
+
+EVID-01's existing historical Done/Offline Verified state was retained, not newly accepted. Its private draft contains provenance, digest and acceptance-reference metadata; no private locator, digest, body or underlying evidence is published here. Underlying artifact existence/integrity and renewed owner acceptance were not reverified under this task's prohibition on opening private evidence. Any missing private acceptance confirmation remains an owner-controlled follow-up, not an invented PASS.
 
 ## Local and cloud agent integration
 

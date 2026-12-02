@@ -8,7 +8,7 @@ This directory stores **active or paused** bounded work only; do not preload it 
 2. Copy [`TEMPLATE.md`](TEMPLATE.md), fill objective, scope, owner, approval source, branch, relevant canonical docs and the next action. When copying into `<scope>/`, adjust relative links for the extra directory depth and validate them from the destination file.
 3. Set [`.ai/current.md`](../current.md) to **that one** task. Never point at multiple tasks.
 4. Update task state when evidence or blockers materially change. PR comments can hold the long review conversation; do not duplicate it here.
-5. After confirmed merge and post-merge verification, move to `.ai/archive/<year>/` and clear/update `current.md` in a tracked change.
+5. After confirmed merge and post-merge verification, move to `.ai/archive/<year>/` and clear/update `current.md` in a tracked change. Update inbound audit-receipt links (including the Project guide) when archiving so the evidence remains reachable.
 
 Allowed states: **In Progress · Blocked · Ready for Review · Complete**.
 
@@ -21,7 +21,7 @@ Follow [Project operations](../../.github/PROJECTS.md); [AGENTS.md](../../AGENTS
 | Approved task preparing its plan (local In Progress) | Planning | Bounded objective, owner and criteria; no execution implied |
 | In Progress — executing approved work | In Progress | Actual authorized work underway |
 | Blocked | Blocked | Explicit unresolved dependency and prior stage |
-| Ready for Review | Review | Reviewable diff and recorded reviewer request |
+| Ready for Review | In Review, or Blocked if prerequisites remain | Reviewable diff and recorded reviewer request; security/required-check blockers take precedence |
 | Merged, acceptance pending (local In Progress or Blocked) | Verification or Blocked | Actual merge SHA; unresolved security blockers take precedence |
 | Complete | Done | Applicable acceptance, review, validation, owner decision and verified Project reconciliation |
 
