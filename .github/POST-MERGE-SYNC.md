@@ -119,6 +119,9 @@ Use the appropriate `docs/`, `feat/` or `fix/` branch prefix and follow [CONTRIB
 
 ## 8. Post-merge task handoff
 
+- After verified merge and applicable validation, reconcile the existing [Project item](PROJECTS.md) using the actual merge SHA, checks and acceptance evidence. Record item ID, field readback and timestamp. Merged PRs enter Verification unless unresolved blockers require Blocked; Done needs all applicable acceptance and owner decisions.
+- Keep parent Issue acceptance separate. Issue #63 must remain open/Blocked while identity security readiness is incomplete; never close it through PR keywords, Project movement or issue-status automation.
+- Missing Project access/schema or failed readback means `PROJECT_SYNC_PENDING`; record pending fields and next permitted reconciliation. Do not archive/mark Complete until mandatory synchronization is verified. Read-only reviewers report discrepancies without executing Git or Project writes.
 - Verify merged SHA, changed files, actual CI/reviewer/owner decision and any remaining follow-ups.
 - Reconcile [`.ai/current.md`](../.ai/current.md) against **live** GitHub. Once a task is genuinely complete, archive the record under [`.ai/archive/`](../.ai/archive/README.md), clear/update the pointer and preserve historical evidence.
 - Make such changes through **another focused reviewable PR** when needed. Never silently commit directly to protected `main`; do not label post-merge updates as merged before GitHub verifies them.
@@ -133,6 +136,7 @@ Use the appropriate `docs/`, `feat/` or `fix/` branch prefix and follow [CONTRIB
 - [ ] `origin` fetched; `main` updated **fast-forward only**.
 - [ ] `main` and `origin/main` SHAs compared; merged commit is an ancestor.
 - [ ] Relevant post-merge validation reported accurately.
+- [ ] Project item/Issue/PR reconciled after validation; field readback, timestamp and acceptance blockers recorded, or `PROJECT_SYNC_PENDING` explicitly retained.
 - [ ] Linked task / `.ai/current.md` / archive updated **only via authorized tracked change**.
 - [ ] Old branch retained unless deletion was separately authorized and safe.
 - [ ] Next bounded scope approved before a fresh branch is created.

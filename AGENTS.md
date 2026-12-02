@@ -43,6 +43,7 @@ flowchart TD
 3. Reconcile the task brief, linked GitHub issue/PR, canonical docs and runtime source. If an **existing** Linear or external tracker is linked and available, inspect it; do not assume such a tracker exists. Report inaccessible sources rather than fabricating state.
 4. Confirm the approved objective, excluded work, next permissible action, responsible agent and needed review. Stop and request a decision only for an actual high-risk, scope-changing or authorization blocker.
 5. Open the task's relevant product/security/design docs **on demand**, then use the skill-selection protocol below.
+6. For an authorized writing task, discover its existing item in [GitHub Project #6](https://github.com/users/im-tnyx/projects/6) and follow [Project operations](.github/PROJECTS.md). Verify access and record synchronization or `PROJECT_SYNC_PENDING`; a read-only review must not write to the Project.
 
 ## 3. Source of truth and scope
 
@@ -221,6 +222,7 @@ Before ending work, provide a brief, evidence-based handoff:
 3. **Limits:** what was not checked, pending reviews or security/product decisions.
 4. **Authorization:** what is approved, merely proposed, or **not** approved.
 5. **Next action:** one concrete, authorized step; do not promise asynchronous work.
+6. **Project tracking:** item URL/ID, linked Issue/PR, last verified sync timestamp, actual field readback, outstanding acceptance gates and sync result. Reconcile before handoff; if unavailable, record `PROJECT_SYNC_PENDING` and the exact recovery action without claiming completion.
 
 **Stop-and-escalate triggers:** unexpected private data exposure, destructive migration, user-account isolation risk, encryption/recovery ambiguity, unconsented cloud upload, changed auth/trust model, production-cost commitment, conflicting implementation owners, or missing approval for a new scope.
 
@@ -235,3 +237,15 @@ Before ending work, provide a brief, evidence-based handoff:
 - Before push, inspect every new commit message and trailer; before owner-approved squash/merge, inspect the entire final subject and body. For enforced scans, follow [commit attribution guard](docs/26-COMMIT-ATTRIBUTION-GUARD.md). An agent must never bypass, disable or tamper with validation, GitHub App checks or branch rules.
 - An exception requires **explicit owner permission for the exact PR** and the documented owner-controlled mechanism, never self-approval. Do not rewrite published `main` or feature-branch history without separate approval.
 - **Enforcement is currently pending:** a policy file and advisory CI check alone do not prevent merges. Do not claim a non-bypassable guard until the App-owned required check, strict `main` rules and live positive/negative tests are verified.
+
+## 16. Mandatory GitHub Project tracking
+
+[Project #6](https://github.com/users/im-tnyx/projects/6), owned by `im-tnyx`, is the shared tracking surface. [`.github/PROJECTS.md`](.github/PROJECTS.md) is the canonical operations guide; this file remains the operating contract. Tracking never grants implementation, merge, deployment, security acceptance or permission to publish private evidence.
+
+- At startup verify repository/HEAD/worktree, owner authorization, existing task, live Issue/PR and Project access. Search all Project pages, including archived items, by stable content ID/URL and task identifier before adding anything. An incomplete search means defer creation, not assume absence.
+- Synchronize at verified planning, execution, blocker, review, merge-verification and acceptance transitions, and immediately before handoff. Use the actual schema/option IDs. Maintain **Status, Priority, Area, Phase, Environment, Risk, Approval and Evidence**; preserve owner-controlled decisions and link evidence rather than inventing field values.
+- One implementation owner updates a slice. Read-only reviewers report discrepancies and proposed field corrections without creating/editing items, tasks, Issues, PR metadata, workflows or local files. Other agents must reconcile ownership before overlapping writes.
+- Use accurate, non-closing `Refs #...` references for gated Issues. **Issue #63 stays open and Blocked while security readiness is incomplete**; never close it through merge keywords, Project Done, issue-status sync or automation. A merged PR such as #62 enters Verification unless unresolved blockers require Blocked.
+- Security blockers outrank automatic progress. Offline PASS, merge, cleanup or check success cannot clear installer, hosted Auth, evidence-provenance, independent-review or owner-approval gates. Done requires applicable acceptance evidence, review, post-merge verification and the separate owner decision where required.
+- If access, schema, ownership, safe evidence destination or readback is unavailable, leave safe repository work reviewable and record **`PROJECT_SYNC_PENDING`**, attempted action/time, blocker and next authorized reconciliation in the task/PR. Do not mark the task Complete or claim remote synchronization. Retry discovery and compare current values before any later write.
+- Do not create credentials, change scopes, install Apps or enable privileged automation under this policy. Owner authorization for a bounded task includes only the tracking needed for that task; proposals/backlog items do not authorize additional work.

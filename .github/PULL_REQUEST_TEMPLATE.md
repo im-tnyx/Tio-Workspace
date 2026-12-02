@@ -1,7 +1,8 @@
 ## 🎯 Purpose
 <!-- What problem does this change solve? Link issue/ADR. -->
 
-Closes #
+Refs #
+<!-- Use non-closing references while acceptance gates remain pending. Issue #63 must stay open/Blocked until its separate readiness acceptance; never close it through merge keywords or Project status changes. -->
 Related ADR:
 
 ## 📦 Scope
@@ -68,5 +69,22 @@ See [review guide](REVIEW_GUIDE.md) and [PR review workflow](../docs/11-PR-REVIE
 - [ ] Verify rendered files on main
 - [ ] Update issue/roadmap/changelog as appropriate
 - [ ] Record follow-up work
+
+## Project synchronization and acceptance
+
+Follow [Project operations](PROJECTS.md). Tracking does not grant merge, deployment or security acceptance.
+
+- [ ] Existing active/archived Project item discovered without duplicates; item URL/stable ID recorded
+- [ ] Status, Priority, Area, Phase, Environment, Risk, Approval and Evidence compared with actual task/Issue/PR
+- [ ] Pre-handoff synchronization read back with actor/timestamp, or `PROJECT_SYNC_PENDING` with exact blocker/recovery recorded
+- [ ] Gated Issues use non-closing references; Issue #63 remains open/Blocked while readiness is incomplete
+- [ ] Merge leads to Verification or Blocked; Done requires applicable acceptance, review, validation and separate owner decisions
+- [ ] Post-merge Project reconciliation assigned; private evidence remains private
+
+**Project item / last successful sync:**
+
+**Latest attempt / sync result / pending fields:**
+
+**Acceptance blockers / next authorized action:**
 
 > Planning-only: opening or merging this PR must **not** automatically trigger Expo development or infrastructure changes.

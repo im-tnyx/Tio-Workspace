@@ -30,12 +30,15 @@ flowchart LR
 - Verify local links, Markdown rendering, Mermaid syntax, examples and changed file list.
 - Scan diff for credentials, generated personal data and misleading implementation claims.
 - Identify rollout/rollback path for risky approved implementation changes.
+- Discover/reuse the existing [Project item](../.github/PROJECTS.md), record its stable ID and verified fields, and synchronize before handoff. Missing access/readback means `PROJECT_SYNC_PENDING`; read-only reviewers report discrepancies without writes.
 
 ## 02 · PR description contract
 
 Use [the repository PR template](../.github/PULL_REQUEST_TEMPLATE.md).
 
 Required sections: **Why**, **What changed**, **Scope/phase**, **Architecture/privacy impact**, **Validation evidence**, **Risks**, **Reviewer checklist**, **Post-merge steps**. Link any related issue/ADR and include design screenshots only if real approved assets exist.
+
+Include Project item/sync evidence and unresolved acceptance gates. Use non-closing `Refs #...` for gated Issues. Issue #63 stays open/Blocked while security readiness is incomplete; neither PR keywords nor Project automation may close it. After verified merge and applicable validation, reconcile Verification or Blocked independently from parent Issue acceptance; Done requires the applicable acceptance and owner decisions.
 
 ## 03 · Review matrix
 
