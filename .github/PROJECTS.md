@@ -30,7 +30,15 @@ Audit date: **2026-12-02**. The bounded audit receipt is [the governance task](.
 | Main Protection | Ruleset `27218050` active; strict App-owned `Commit attribution guard` (`5032971`), one approval, stale approval dismissal, thread resolution, no bypass actors |
 | Existing local tracking | No Project guide/sync workflow or duplicate tracking policy found in scoped tracked files; stale Auth continuity remains a separate closeout |
 
-Latest item/description readback: **2026-12-02T05:09:44Z**, 46/46 intended updates verified, item count still 29. A GitHub HTTP 502 left a partial update; field-level readback identified 21 applied operations and the remaining 25 were recovered in small idempotent batches. No successful response was assumed after the timeout. The task receipt preserves the initial denied-access history separately.
+Historical item/description readback: **2026-12-02T05:09:44Z**, 46/46 intended updates verified, item count still 29. A GitHub HTTP 502 left a partial update; field-level readback identified 21 applied operations and the remaining 25 were recovered in small idempotent batches. No successful response was assumed after the timeout. The task receipt preserves the initial denied-access history separately.
+
+### Post-merge verification and acceptance - 2026-12-02
+
+PR #64 merged at `3ef86e53956b9c209d7ad766019630a68ea5651f`; all four applicable post-merge workflows succeeded. Main Protection remains strict/App-owned with empty bypass actors. The owner removed the temporary exact-HEAD approval; its exact endpoint returns HTTP 404 while the environment remains readable.
+
+Current complete readback preserves all 29 existing items, zero archived items, 24 field definitions including eight governance fields, ten views and three enabled workflows. Existing item values, field definitions, views and workflow flags match the prior verified snapshot. PR #64 now has Status Verification, Approval Approved and Evidence Offline Verified; Issue #63 stays OPEN/Blocked. The older Blocked/pending-review rows below are historical pre-merge observations, not current PR #64 status.
+
+Acceptance remains incomplete: fresh-host checks and controlled automation behavior are not established by policy/configuration files. Keep the [governance task](../.ai/tasks/docs/local-20261202-github-project-governance.md) active, preserve its current pointer, and defer archive/Done until applicable gates pass. A focused documentation follow-up PR is authorized; merge and privileged/live synthetic tests require separate owner authorization.
 
 ### Verified schema/view summary
 
