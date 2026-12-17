@@ -6,11 +6,21 @@ readonly expected_remote="https://github.com/im-tnyx/Tio-Workspace"
 readonly script_directory="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly project_root="$(cd -- "${script_directory}/.." && pwd)"
 readonly accepted_sha="${1:-}"
+readonly expo_owner="${2:-}"
+readonly expo_slug="${3:-}"
+readonly eas_project_id="${4:-}"
 
 if [[ ! "$accepted_sha" =~ ^[0-9a-f]{40}$ ]]; then
   printf 'Refusing sync: expected the accepted push SHA as a 40-character lowercase hex argument.\n' >&2
   exit 1
 fi
+if [[ "$#" -ne 4 || ! "$expo_owner" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ||
+      ! "$expo_slug" =~ ^[a-z0-9][a-z0-9-]*$ ||
+      ! "$eas_project_id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+  printf 'Refusing sync: trusted Expo identity is missing or invalid.\n' >&2
+  exit 1
+fi
+export EXPO_OWNER="$expo_owner" EXPO_SLUG="$expo_slug" EAS_PROJECT_ID="$eas_project_id"
 
 cd "$project_root"
 

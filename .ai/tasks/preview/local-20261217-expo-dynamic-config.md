@@ -1,0 +1,33 @@
+# Repository-variable Expo identity
+
+| Field | Value |
+|---|---|
+| Status | Ready for review; runtime preview blocked by separate configuration gates |
+| Objective | Resolve Expo owner, slug and EAS project identity from non-secret environment variables without a hardcoded fallback |
+| Implementation owner | Codex root, isolated local worktree |
+| Previous agent | None for this slice |
+| Last commit agent | Codex root; final commit SHA to verify after commit |
+| Approval | Owner request on 2026-12-17 to use Repository Variables, followed by explicit approval to commit, push and open a Draft PR; merge and deployment remain unapproved |
+| Branch | `tnyx/expo-dynamic-config` from inspected `main` `b1c37dcdf47872fb8c108699b7948b557afddf31` |
+| Project tracking | `PROJECT_SYNC_PENDING`; read-only Project #6 inventory found a related Expo consolidation item, but no exact dynamic-config item or safe field destination established |
+| Updated | 2026-12-17 |
+
+## Scope and boundaries
+
+The owner-provided GitHub screen and independent API readback show `EXPO_OWNER`, `EXPO_SLUG` and `EAS_PROJECT_ID` present as Repository Variables with the expected current values. Source resolves those values through `app.config.ts`; GitHub workflows pass repository variables. Existing Environment secrets, protection rules, project linkage and production configuration are outside scope. No hosted EAS action, preview run, release or merge is authorized by this slice.
+
+`app.json` keeps stable platform identifiers and static app settings. `eas.json` selects the `preview` EAS environment. `mobile:go` and `mobile:dev` are explicit commands; the latter requires an installed compatible development client. Local `.env.local` may supply values outside GitHub and remains ignored.
+
+## Evidence and open gates
+
+- `npm.cmd ci --offline --ignore-scripts --no-audit --no-fund`, `npm.cmd run verify` (22/22), synthetic `--source` and `--resolved` checks, and dynamic-config tests (5/5): PASS in this worktree. `npm.cmd run expo:check` exits 0 but warns that dependency validation is unreliable in offline mode.
+- Existing Windows preview suite: 51/53 PASS; manual shell fixture exits 1 without diagnostic output and symlink fixture fails with Windows `EPERM`. The separate recovery test stalled in this executor and was terminated. Shell syntax check is unavailable because the configured `bash` returns `Access is denied`. These are not workflow acceptance.
+- An independent AI agent reviewed the uncommitted diff, found the missing legacy-worker CI path trigger, and re-reviewed the correction as PASS with no remaining actionable source finding. This is an independent static assessment, not formal GitHub approval or live preview acceptance. Review scope: this branch's Expo configuration, workflows, scripts and tests.
+- GitHub's live Environment inventory lacks `tnyx-expo-pr-preview-trusted`, which the reviewed workflow names. `expo-codespaces-trusted` is distinct and main-only; no silent substitution is approved.
+- GitHub Repository Variables do not establish matching EAS Cloud `preview` variables. Verify those separately before any EAS build/update operation. The owner has not provided that readback.
+- Auth B2 has a separate `app.config.ts` on its isolated branch; an eventual integration requires conflict resolution and review. B1 remains BLOCKED/FROZEN.
+- Project #6 access was verified read-only on 2026-12-17. A related Expo consolidation item exists; no Project write was made without a safe destination and field readback. Reconcile before handoff/publication.
+
+## Handoff
+
+Next authorized action is the owner-approved commit, push and Draft PR for this bounded source change. A preview deployment requires the missing Environment and EAS remote identity decisions, plus its own existing workflow authorization and checks. Merge remains separately gated.

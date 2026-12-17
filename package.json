@@ -17,7 +17,9 @@
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "verify": "npm run tokens:self-test && npm run tokens:check && npm run typecheck && npm run lint && npm test",
     "expo:check": "expo install --check",
-    "mobile": "expo start --tunnel --go"
+    "mobile": "expo start --tunnel --go",
+    "mobile:go": "expo start --tunnel --go",
+    "mobile:dev": "expo start --tunnel --dev-client"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",

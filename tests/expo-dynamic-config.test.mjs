@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const identity = {
+  EXPO_OWNER: 'example-owner',
+  EXPO_SLUG: 'example-slug',
+  EAS_PROJECT_ID: '11111111-2222-4333-8444-555555555555',
+};
+
+function resolve(overrides = {}) {
+  return spawnSync(process.execPath, ['node_modules/expo/bin/cli', 'config', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 30_000,
+    env: {
+      ...process.env,
+      EXPO_NO_DOTENV: '1',
+      EXPO_NO_TELEMETRY: '1',
+      EXPO_OFFLINE: '1',
+      ...identity,
+      ...overrides,
+    },
+  });
+}
+
+test('Expo resolves identity only from supplied non-secret environment', () => {
+  const result = resolve();
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(result.stdout);
+  assert.equal(config.owner, identity.EXPO_OWNER);
+  assert.equal(config.slug, identity.EXPO_SLUG);
+  assert.equal(config.extra.eas.projectId, identity.EAS_PROJECT_ID);
+  assert.equal(config.updates.url, `https://u.expo.dev/${identity.EAS_PROJECT_ID}`);
+  assert.equal(config.runtimeVersion.policy, 'fingerprint');
+});
+
+for (const name of Object.keys(identity)) {
+  test(`Expo rejects missing ${name}`, () => {
+    const result = resolve({ [name]: '' });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, new RegExp(name));
+  });
+}
+
+test('Expo rejects a project ID that could change the update URL path', () => {
+  const result = resolve({ EAS_PROJECT_ID: `${identity.EAS_PROJECT_ID}/other` });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /EAS_PROJECT_ID/);
+});

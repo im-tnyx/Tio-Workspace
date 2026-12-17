@@ -6,6 +6,8 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'app.json'
+      - 'app.config.ts'
+      - 'eas.json'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
@@ -13,6 +15,7 @@ on:
       - 'scripts/**'
       - '.github/workflows/phase1-shell.yml'
       - '.github/workflows/expo-pr-preview.yml'
+      - '.github/workflows/expo-codespaces-preview-worker.yml'
       - '.github/scripts/*expo*preview*'
       - '.github/scripts/check-expo-live-pr.sh'
       - '.github/scripts/start-preview-codespace.sh'
@@ -24,6 +27,8 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'app.json'
+      - 'app.config.ts'
+      - 'eas.json'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
@@ -31,6 +36,7 @@ on:
       - 'scripts/**'
       - '.github/workflows/phase1-shell.yml'
       - '.github/workflows/expo-pr-preview.yml'
+      - '.github/workflows/expo-codespaces-preview-worker.yml'
       - '.github/scripts/*expo*preview*'
       - '.github/scripts/check-expo-live-pr.sh'
       - '.github/scripts/start-preview-codespace.sh'
@@ -44,6 +50,10 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      EXPO_OWNER: ${{ vars.EXPO_OWNER }}
+      EXPO_SLUG: ${{ vars.EXPO_SLUG }}
+      EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,7 +87,8 @@ jobs:
         run: npm test
       - name: Verify Expo preview policy
         run: |
-          node --test tests/expo-live-preview.test.mjs tests/expo-preview-recovery.test.mjs
+          node --test tests/expo-live-preview.test.mjs tests/expo-preview-recovery.test.mjs tests/expo-dynamic-config.test.mjs
           bash -n .github/scripts/check-expo-live-pr.sh
           bash -n .github/scripts/start-preview-codespace.sh
           bash -n .github/scripts/sync-expo-pr-live-preview.sh
+          bash -n scripts/sync-codespace-expo-preview.sh
