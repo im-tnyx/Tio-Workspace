@@ -10,7 +10,7 @@
 | Approval | Owner request on 2026-12-17 to use Repository Variables, followed by explicit approval to commit, push and open a Draft PR; merge and deployment remain unapproved |
 | Branch | `tnyx/expo-dynamic-config` from inspected `main` `b1c37dcdf47872fb8c108699b7948b557afddf31` |
 | Draft PR | [#67](https://github.com/im-tnyx/Tio-Workspace/pull/67), created 2026-12-17; review required and checks initially in progress |
-| Project tracking | `PROJECT_SYNC_PENDING`; read-only Project #6 inventory found a related Expo consolidation item, but no exact dynamic-config item or safe field destination established |
+| Project tracking | `PROJECT_SYNC_PENDING`; Draft PR #67 item exists, but field update was denied because the authenticated token lacks `project` write scope |
 | Updated | 2026-12-17 |
 
 ## Scope and boundaries
@@ -27,7 +27,7 @@ The owner-provided GitHub screen and independent API readback show `EXPO_OWNER`,
 - GitHub's live Environment inventory lacks `tnyx-expo-pr-preview-trusted`, which the reviewed workflow names. `expo-codespaces-trusted` is distinct and main-only; no silent substitution is approved.
 - GitHub Repository Variables do not establish matching EAS Cloud `preview` variables. Verify those separately before any EAS build/update operation. The owner has not provided that readback.
 - Auth B2 has a separate `app.config.ts` on its isolated branch; an eventual integration requires conflict resolution and review. B1 remains BLOCKED/FROZEN.
-- Project #6 access was verified read-only on 2026-12-17. A related Expo consolidation item exists; no Project write was made without a safe destination and field readback. Reconcile before handoff/publication.
+- Project #6 read access and the unique auto-created PR #67 item were verified on 2026-12-17. The first field update was rejected for missing `project` token scope. Readback showed the item still in Backlog with no partial field update. No credential scope was changed. Owner-controlled Project access or a qualified maintainer must reconcile Status, Area, Phase, Environment, Approval and Evidence after review; Priority and Risk require owner triage.
 
 ## Handoff
 
