@@ -1,0 +1,105 @@
+# Overlay for the official supabase/supabase self-hosted/v0.8.6
+# docker-compose.yml plus docker-compose.kong.yml.
+# Select only: db, auth, rest, api-gw, functions, mailpit.
+# The operator resolves each official image tag to its digest before Compose config.
+name: tio-06i-b2-local-compose
+
+services:
+  # The upstream file retains these services after merge. Keep them inert even
+  # if an operator omits the explicit six-service allowlist at startup.
+  studio:
+    profiles: [b2-disabled]
+  realtime:
+    profiles: [b2-disabled]
+  storage:
+    profiles: [b2-disabled]
+  imgproxy:
+    profiles: [b2-disabled]
+  meta:
+    profiles: [b2-disabled]
+  supavisor:
+    profiles: [b2-disabled]
+
+  db:
+    container_name: tio-06i-b2-local-db
+    image: ${B2_DB_IMAGE:?pinned official image digest required}
+    restart: "no"
+    networks: !override [b2-private]
+    volumes: !override
+      - ./volumes/db/realtime.sql:/docker-entrypoint-initdb.d/migrations/99-realtime.sql:ro
+      - ./volumes/db/webhooks.sql:/docker-entrypoint-initdb.d/init-scripts/98-webhooks.sql:ro
+      - ./volumes/db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+      - ./volumes/db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/99-jwt.sql:ro
+      - ./volumes/db/_supabase.sql:/docker-entrypoint-initdb.d/migrations/97-_supabase.sql:ro
+      - ./volumes/db/logs.sql:/docker-entrypoint-initdb.d/migrations/99-logs.sql:ro
+      - ./volumes/db/pooler.sql:/docker-entrypoint-initdb.d/migrations/99-pooler.sql:ro
+      - b2-db-data:/var/lib/postgresql/data
+      - b2-db-config:/etc/postgresql-custom
+
+  auth:
+    container_name: tio-06i-b2-local-auth
+    image: ${B2_AUTH_IMAGE:?pinned official image digest required}
+    restart: "no"
+    networks: !override [b2-private]
+    environment:
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_SMTP_HOST: mailpit
+      GOTRUE_SMTP_PORT: "1025"
+      GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_ENABLED: "true"
+      GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_URI: pg-functions://postgres/private_auth/custom_access_token_hook
+
+  rest:
+    container_name: tio-06i-b2-local-rest
+    image: ${B2_REST_IMAGE:?pinned official image digest required}
+    restart: "no"
+    networks: !override [b2-private]
+    environment:
+      PGRST_DB_SCHEMAS: public,private_auth
+
+  api-gw:
+    container_name: tio-06i-b2-local-gateway
+    image: ${B2_GATEWAY_IMAGE:?pinned official image digest required}
+    restart: "no"
+    networks: !override
+      b2-private:
+        aliases: [envoy, kong]
+    volumes: !override
+      - ./volumes/api/kong.b2.yml:/home/kong/temp.yml:ro
+      - ./volumes/api/kong-entrypoint.sh:/home/kong/kong-entrypoint.sh:ro
+    ports: !override
+      - "127.0.0.1:55821:8000/tcp"
+
+  functions:
+    container_name: tio-06i-b2-local-functions
+    image: ${B2_FUNCTIONS_IMAGE:?pinned official image digest required}
+    restart: "no"
+    networks: !override [b2-private]
+    environment:
+      SUPABASE_URL: http://kong:8000
+      B2_LOCAL_PROVIDER_MODE: "1"
+      B2_OTP_PEPPER: ${B2_OTP_PEPPER:?synthetic local pepper required}
+      B2_LOCAL_TEST_OTP: ${B2_LOCAL_TEST_OTP:?synthetic local code required}
+      VERIFY_JWT: "false"
+
+  mailpit:
+    container_name: tio-06i-b2-local-mailpit
+    image: ${B2_MAILPIT_IMAGE:?pinned official image digest required}
+    restart: "no"
+    networks: [b2-private]
+    ports:
+      - "127.0.0.1:55824:8025/tcp"
+
+networks:
+  b2-private:
+    name: tio-06i-b2-local-private
+    driver: bridge
+    attachable: false
+
+volumes:
+  b2-db-data:
+    name: tio-06i-b2-local-db-data
+  b2-db-config:
+    name: tio-06i-b2-local-db-config

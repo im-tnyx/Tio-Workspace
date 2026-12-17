@@ -1,0 +1,35 @@
+# Task 06I-B2 — local Auth development review
+
+| Field | Value |
+|---|---|
+| Status | **REVIEW** for local development. B1 BLOCKED/FROZEN. Release approval pending. |
+| Scope | Offline PostgreSQL/Auth prototype and Android development-build integration with synthetic fixtures. |
+| Implementation owner | Codex root |
+| Previous agent | None for this implementation slice |
+| Last commit agent | Codex root. Preserved source checkpoint `60a4d61dbed3d8db63381d5324082335f3750b35`; verify the review candidate's exact commit from its Git branch tip after creation. |
+| Branch | tnyx/06i-b2-review, based on verified main |
+| Approval | Owner-approved offline sequencing exception, local provider validation and development UI. Owner accepted the Android OTP screen UX and authorized the clean review branch commit and push on 2026-12-17. Draft PR, merge, hosted work and release remain separately gated. |
+| Tracking | Task 06I-B2 local tracking item in [Project #6](https://github.com/users/im-tnyx/projects/6). In Review / Local / Offline Verified. [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63) remains OPEN / Blocked. |
+
+## Scope and boundaries
+
+The owner authorized independent progress on local B2 while B1 remains blocked. PostgreSQL schema and fixtures stay under experiments. The provider uses purpose-bound OTP grants, server-owned password operations, rate limits, an operation ledger and quarantine for indeterminate outcomes. The local stack uses synthetic identities and fake mail. Runtime checks bind the local provider and the approved disposable database identity. See the [portable review guide](../../../experiments/task06i/b2-offline/local-compose/OWNER-RUN.md).
+
+Android development mode requires explicit local configuration and the development guard. The existing signup, sign-in and recovery UI uses the provider through the injected Auth service. Verification yields a purpose-bound grant. Explicit password sign-in establishes the local session. Recovery requires a separate grant and returns to sign-in. The development client uses SDK session storage and a retained-account binding. Passwords and OTP grants stay out of persisted UI state. Protected Home and local workout data remain gated.
+
+## Evidence retained
+
+| Scope | Observed result |
+|---|---|
+| Offline PostgreSQL checkpoint | **13/13 PASS**, including concurrent consumption, rollback, RLS/grants and local timing criteria. This result belongs to the earlier offline source checkpoint. |
+| Local Supabase provider checkpoint | **4/4 PASS** for signup/enrollment, sign-in, recovery/reset, bypass rejection and ambiguous Admin-operation quarantine. Readback confirmed loopback-only publication and private-table RLS/grants. |
+| Earlier Android development checkpoint | Signup, sign-in, recovery, cold SDK restore/logout, mismatched-account rejection and original-account re-login verified. Affected rejection cleanup was retested with a database readback. |
+| Android OTP follow-up | Actual signup and recovery Resend taps showed generic feedback. Early requests kept one challenge. After cooldown the newer challenge superseded the earlier one and verified. On Back and re-request, the OTP input was empty and Continue disabled. |
+| Source checks | Repository 33/33 and local gateway/provider unit tests 21/21 at the tested source. Independent source/security delta reviews passed for the reviewed changes. |
+| Owner UX | Android OTP screen accepted. The floating development Tools badge was moved clear of the Resend action. |
+
+The original local preservation branch retains the detailed run procedure, earlier failures, source-bound device receipts and private evidence. This review branch carries final runtime source and the sanitized summaries. Historical synthetic failure state remains retained. The local fixed-code fixture demonstrates challenge supersession and purpose separation. Hosted email delivery and immediate access-token invalidation are separate verification items.
+
+## Remaining gates
+
+The [two delivery stages](../../../docs/27-OTP-FIRST-AUTH-LIFECYCLE.md#owner-approved-delivery-stages--2026-12-14) keep local development separate from release. B1, hosted provider verification and email, production protected binding/encrypted storage, physical-device/iOS QA, dependency disposition and formal PR review remain separate. The clean branch received an independent staged-diff review. Owner authorization is required for a Draft PR, merge, hosted changes, deployment and release. Use a non-closing reference to Issue #63.

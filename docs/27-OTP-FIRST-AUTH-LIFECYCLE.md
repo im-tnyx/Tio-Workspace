@@ -4,6 +4,19 @@
 
 [← Auth security](04-AUTH-AND-SECURITY.md) · [ADR-017](23-INPUT-LIMITS-OTP-AND-FUTURE-MEMBERSHIP.md) · [Proposed ADR-019](25-MINIMAL-CLOUD-PROFILE-AND-LOCAL-ONBOARDING.md) · [Tests](08-TEST-PLAN.md)
 
+## Owner-approved delivery stages — 2026-12-14
+
+The owner authorized starting development-build integration in the existing UI after reviewing the two-stage proposal. These are delivery stages within the fixed Master Roadmap, not replacement roadmap phases or B1 acceptance.
+
+| Delivery stage | Scope and acceptance | Activation boundary |
+|---|---|---|
+| 1 — Development build | Connect the existing Sign Up, Sign In and Forgot Password presentation to the isolated local B2 provider using synthetic accounts and fake email. Verify signup/enrollment, password sign-in, recovery/reset, session handling and generic errors on an emulator/native build. Preserve screen order, layout, keyboard behavior and navigation. | Explicit local configuration and a development-build guard are both required. Release builds retain the preview behavior. Authentication alone never authorizes protected Home or local workout data. |
+| 2 — Release activation | Complete B1 security acceptance, remaining hosted-provider and email gates, approved deployable database/Edge changes, protected same-UUID installation binding and encrypted-store readiness, native session/offline/negative tests, and independent security review. | PENDING. Requires separate bounded owner authorization for hosted changes, email integration and release activation; development approval grants none of these. |
+
+For the approved B2 integration, OTP verification yields a short-lived purpose-bound server grant, **not a client Auth session**. The grant stays in memory and is discarded on identity/purpose change, Back, exit or restart. Trusted server enrollment consumes the signup grant; only subsequent explicit password sign-in establishes the client session. Recovery consumes a separate recovery grant, creates no session and returns to Sign In with Email prefilled. Existing sessions must be cleared after successful recovery. No native client signup/OTP/password-mutation path substitutes for these controlled endpoints.
+
+The earlier native `verifyOtp` session model below describes historical PoC behavior and is superseded for this B2 integration. Preserve its findings and all server eligibility, single-account, encrypted-data and production security gates. Postman is optional manual API tooling; existing automated tests and actual app/device validation remain the acceptance evidence.
+
 ## Evidence and fixed behavior
 
 The isolated Task 02 PoC used Supabase CLI 2.121.0, supabase-js 2.119.0 and Mailpit: 15/16 core checks passed. `signInWithOtp` delivered a six-digit token; `verifyOtp` returned a session; `updateUser({ password })` set a password; password sign-in succeeded; invalid, replayed and 605-second-old codes failed with a 600-second setting. A disposable RLS fixture blocked protected rows until server-owned activation. **The failed check matters:** OTP sign-in to an already password-enabled account followed by direct `updateUser({ password })` replaced its password. Five invalid OTP attempts did not block the valid code. This is local evidence only; no hosted or device test ran. Task 01 and Task 02A were feasibility/readiness work, not Auth implementation approval.

@@ -1,0 +1,66 @@
+# Disposable, unlinked Task 06I-B2 local provider proof only.
+project_id = "tio-06i-b2-local-provider"
+
+[api]
+enabled = true
+port = 55821
+schemas = ["public", "private_auth"]
+extra_search_path = ["public", "extensions"]
+auto_expose_new_tables = false
+
+[db]
+port = 55822
+shadow_port = 55820
+major_version = 17
+
+[db.migrations]
+enabled = false
+
+[db.seed]
+enabled = false
+
+[realtime]
+enabled = false
+
+[studio]
+enabled = false
+
+[local_smtp]
+enabled = true
+port = 55824
+
+[storage]
+enabled = false
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:55821"
+additional_redirect_urls = []
+jwt_expiry = 300
+enable_signup = false
+enable_anonymous_sign_ins = false
+enable_manual_linking = false
+minimum_password_length = 12
+
+[auth.email]
+enable_signup = false
+enable_confirmations = true
+secure_password_change = true
+
+[auth.sms]
+enable_signup = false
+
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/private_auth/custom_access_token_hook"
+
+[edge_runtime]
+enabled = true
+policy = "per_worker"
+inspector_port = 55883
+
+[analytics]
+enabled = false
+
+[functions.b2-auth]
+verify_jwt = false

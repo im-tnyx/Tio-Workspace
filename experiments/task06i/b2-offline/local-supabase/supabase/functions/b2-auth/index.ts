@@ -1,0 +1,21 @@
+// Dedicated local-only provider proof. This function deliberately refuses hosted deployment.
+import { OfflineAuthGateway } from '../_shared/offline-auth.mjs';
+import { LocalSupabaseAuthAdmin } from '../_shared/supabase-admin.mjs';
+import { LocalSupabaseRpcStore } from '../_shared/supabase-rpc-store.mjs';
+import { createEdgeHttpHandler } from '../_shared/edge-http.mjs';
+
+const url = Deno.env.get('SUPABASE_URL');
+const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+const pepper = Deno.env.get('B2_OTP_PEPPER');
+const testCode = Deno.env.get('B2_LOCAL_TEST_OTP');
+if (Deno.env.get('B2_LOCAL_PROVIDER_MODE') !== '1' || Deno.env.get('DENO_DEPLOYMENT_ID') ||
+    url !== 'http://kong:8000' || !/^[A-Za-z0-9_-]{32,}$/.test(pepper ?? '') ||
+    !/^[0-9]{6}$/.test(testCode ?? '')) throw new Error('B2_LOCAL_ONLY_CONFIGURATION_REQUIRED');
+
+const dependencies = { url, serviceKey: key, allowDockerInternal: true };
+const store = new LocalSupabaseRpcStore(dependencies);
+const admin = new LocalSupabaseAuthAdmin(dependencies);
+// Synthetic email transport: no external request and no OTP logging.
+const mail = { async send() {} };
+const gateway = new OfflineAuthGateway({ store, admin, mail, pepper, code: () => testCode });
+Deno.serve(createEdgeHttpHandler(gateway));

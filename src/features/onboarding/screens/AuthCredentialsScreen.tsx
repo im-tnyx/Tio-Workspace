@@ -13,6 +13,7 @@ export type AuthFormMode = 'sign-up' | 'sign-in';
 
 type Props = {
   mode: AuthFormMode;
+  localDevelopment?: boolean;
   step: AuthPreviewStep;
   email: string;
   code: string;
@@ -28,9 +29,9 @@ type Props = {
   onChangeNewPassword: (value: string) => void;
 };
 
-// Shared, single-field-per-stage preview. No real OTP or credentials are sent.
+// Shared presentation; the injected parent owns preview or local development I/O.
 export function AuthCredentialsScreen({
-  mode, step, email, code, password, recoveryEmail, resetCode, newPassword,
+  mode, step, localDevelopment = false, email, code, password, recoveryEmail, resetCode, newPassword,
   onChangeEmail, onChangeCode, onChangePassword,
   onChangeRecoveryEmail, onChangeResetCode, onChangeNewPassword,
 }: Props) {
@@ -61,12 +62,12 @@ export function AuthCredentialsScreen({
     : step === 'new-password' ? copy('createNewPassword')
     : copy(signingUp ? 'createPassword' : 'enterPassword');
   const description = step === 'email'
-    ? (signingUp ? copy('emailStepIntro') : '')
+    ? (signingUp ? copy(localDevelopment ? 'authLocalEmailIntro' : 'emailStepIntro') : '')
     : step === 'reset-email' ? copy('confirmEmailIntro')
-    : step === 'otp' ? copy('otpStepIntro')
-    : step === 'reset-otp' ? copy('resetOtpIntro')
-    : step === 'new-password' ? copy('newPasswordIntro')
-    : signingUp ? copy('signUpPasswordIntro') : '';
+    : step === 'otp' ? copy(localDevelopment ? 'authLocalOtpIntro' : 'otpStepIntro')
+    : step === 'reset-otp' ? copy(localDevelopment ? 'authLocalRecoveryOtpIntro' : 'resetOtpIntro')
+    : step === 'new-password' ? copy(localDevelopment ? 'authLocalNewPasswordIntro' : 'newPasswordIntro')
+    : signingUp ? copy(localDevelopment ? 'authLocalEnrollmentIntro' : 'signUpPasswordIntro') : '';
   return <View style={{ flex: 1, minHeight: 0, width: '100%',
     gap: tight ? spacing.xs : primarySignIn ? spacing.lg : compact ? spacing.md : spacing.xl }}>
     {/* In a very short keyboard-open viewport the active field takes priority.
