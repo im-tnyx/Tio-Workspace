@@ -6,8 +6,8 @@
 | Scope | Offline PostgreSQL/Auth prototype and Android development-build integration with synthetic fixtures. |
 | Implementation owner | Codex root |
 | Previous agent | None for this implementation slice |
-| Last commit agent | Codex root. Preserved source checkpoint `60a4d61dbed3d8db63381d5324082335f3750b35`; verify the review candidate's exact commit from its Git branch tip after creation. |
-| Branch | tnyx/06i-b2-review, based on verified main |
+| Last commit agent | Codex root. Preserved source checkpoint `60a4d61dbed3d8db63381d5324082335f3750b35`; published B2 review source commit `756871dbe0da8793e0efdde9ba950e22db7f7903`. Verify the latest task receipt from the Git branch tip. |
+| Branch | tnyx/06i-b2-review, based on verified main; source commit `756871dbe0da8793e0efdde9ba950e22db7f7903` pushed and read back. |
 | Approval | Owner-approved offline sequencing exception, local provider validation and development UI. Owner accepted the Android OTP screen UX and authorized the clean review branch commit and push on 2026-12-17. Draft PR, merge, hosted work and release remain separately gated. |
 | Tracking | Task 06I-B2 local tracking item in [Project #6](https://github.com/users/im-tnyx/projects/6). In Review / Local / Offline Verified. [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63) remains OPEN / Blocked. |
 
@@ -28,7 +28,7 @@ Android development mode requires explicit local configuration and the developme
 | Source checks | Repository 33/33 and local gateway/provider unit tests 21/21 at the tested source. Independent source/security delta reviews passed for the reviewed changes. |
 | Owner UX | Android OTP screen accepted. The floating development Tools badge was moved clear of the Resend action. |
 
-The original local preservation branch retains the detailed run procedure, earlier failures, source-bound device receipts and private evidence. This review branch carries final runtime source and the sanitized summaries. Historical synthetic failure state remains retained. The local fixed-code fixture demonstrates challenge supersession and purpose separation. Hosted email delivery and immediate access-token invalidation are separate verification items.
+The original local preservation branch retains the detailed run procedure, earlier failures, source-bound device receipts and private evidence. This review branch carries final runtime source and the sanitized summaries. Historical synthetic failure state remains retained. The local fixed-code fixture demonstrates challenge supersession and purpose separation. Hosted email delivery and immediate access-token invalidation are separate verification items. The owner authorized the clean review branch commit and push; remote source commit readback matched `756871dbe0da8793e0efdde9ba950e22db7f7903`. No Draft PR or merge was performed.
 
 ## Remaining gates
 
