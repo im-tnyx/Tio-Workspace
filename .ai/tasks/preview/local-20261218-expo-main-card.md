@@ -6,7 +6,7 @@
 | Objective | After a successful `main` push check, publish Android and iOS SDK-runtime updates so the Expo Go Projects card points at that exact latest main commit |
 | Implementation owner | Codex root |
 | Previous agent | None for this slice |
-| Last commit agent | Pending local commit for this PR #67 change |
+| Last commit agent | Codex root; publisher implementation commit `06673bb539d093daec20c0fcfc98553f916f637b` |
 | Approval | Owner explicitly approved adding the prepared publisher to PR #67 and committing/pushing it in the active conversation |
 | Branch | `tnyx/expo-dynamic-config`, Draft [PR #67](https://github.com/im-tnyx/Tio-Workspace/pull/67), based on prior HEAD `b2b9aae7a28efb5df70185f626feae9edba500ad` |
 | Base / dependency | PR #67 supplies environment-driven Expo identity and the main-card publisher together; review, merge and hosted publication remain separate gates |
