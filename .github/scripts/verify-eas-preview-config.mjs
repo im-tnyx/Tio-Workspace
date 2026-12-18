@@ -1,15 +1,35 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
-const projectId = '884f8cb2-e182-4d24-b1d7-ddec8f7f044d';
+export function expectedExpoIdentity(environment = process.env) {
+  const owner = environment.EXPO_OWNER?.trim();
+  const slug = environment.EXPO_SLUG?.trim();
+  const projectId = environment.EAS_PROJECT_ID?.trim();
+  assert.match(owner ?? '', /^[a-zA-Z0-9][a-zA-Z0-9-]*$/, 'Missing or invalid EXPO_OWNER');
+  assert.match(slug ?? '', /^[a-z0-9][a-z0-9-]*$/, 'Missing or invalid EXPO_SLUG');
+  assert.match(projectId ?? '', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    'Missing or invalid EAS_PROJECT_ID');
+  return { owner, slug, projectId };
+}
 
-export function verifyEasPreview({ app, eas, platform, manifest, lock }) {
+export function verifyStaticExpoIdentity(app) {
+  assert(!Object.hasOwn(app, 'owner') && !Object.hasOwn(app, 'slug'),
+    'Static app.json must not bind an Expo owner or slug');
+  assert(!app.updates?.url && !app.extra?.eas?.projectId,
+    'Static app.json must not bind an EAS project');
+}
+
+export function verifyEasPreview({ app, eas, platform, manifest, lock, identity }) {
   assert(['android', 'ios', 'all'].includes(platform), 'Unsupported EAS preview platform');
-  assert.equal(app.owner, 'tnyx-23', 'Unexpected Expo owner');
-  assert.equal(app.slug, 'tnyx', 'Unexpected Expo slug');
-  assert.equal(app.extra?.eas?.projectId, projectId, 'Unexpected EAS project');
-  assert.equal(app.updates?.url, 'https://u.expo.dev/' + projectId, 'Unexpected update URL');
-  assert.equal(app.runtimeVersion?.policy, 'fingerprint', 'Unexpected runtime policy');
+  assert(identity?.owner && identity.slug && identity.projectId, 'Missing trusted Expo identity');
+  if (app) {
+    assert.equal(app.owner, identity.owner, 'Unexpected Expo owner');
+    assert.equal(app.slug, identity.slug, 'Unexpected Expo slug');
+    assert.equal(app.extra?.eas?.projectId, identity.projectId, 'Unexpected EAS project');
+    assert.equal(app.updates?.url, 'https://u.expo.dev/' + identity.projectId, 'Unexpected update URL');
+    assert.equal(app.runtimeVersion?.policy, 'fingerprint', 'Unexpected runtime policy');
+  }
 
   assert.deepEqual(Object.keys(eas.build ?? {}), ['preview'], 'Expected only the preview build profile');
   const profile = eas.build.preview;
@@ -23,11 +43,13 @@ export function verifyEasPreview({ app, eas, platform, manifest, lock }) {
     const effective = { ...profile, ...overrides };
     assert.equal(effective.distribution, 'internal', 'Expected internal distribution');
     assert.equal(effective.channel, 'pr-preview', 'Unexpected preview channel');
-    assert([undefined, 'preview'].includes(effective.environment) && !effective.developmentClient,
+    assert.equal(effective.environment, 'preview',
+      'Expected the preview EAS environment');
+    assert(!effective.developmentClient,
       'Expected the preview EAS environment and an internal preview client');
   }
-  if (platform !== 'ios') assert.equal(app.android?.package, 'com.tnyx.tio', 'Unexpected Android identifier');
-  if (platform !== 'android') assert.equal(app.ios?.bundleIdentifier, 'com.tnyx.tio', 'Unexpected iOS identifier');
+  if (app && platform !== 'ios') assert.equal(app.android?.package, 'com.tnyx.tio', 'Unexpected Android identifier');
+  if (app && platform !== 'android') assert.equal(app.ios?.bundleIdentifier, 'com.tnyx.tio', 'Unexpected iOS identifier');
 
   const easCliVersion = '27.4.1';
   assert.equal(manifest.dependencies?.['eas-cli'], easCliVersion, 'Unpinned EAS CLI manifest');
@@ -71,12 +93,22 @@ if (process.argv[1] === import.meta.filename) {
   if (process.argv[2] === '--channels') {
     verifyPreviewChannels(read(0));
   } else {
+    const mode = process.argv[2];
+    assert(['--source', '--resolved'].includes(mode), 'Select --source or --resolved');
+    verifyStaticExpoIdentity(read('app.json').expo);
+    const identity = expectedExpoIdentity();
+    const app = mode === '--resolved'
+      ? JSON.parse(execFileSync(process.execPath, ['node_modules/expo/bin/cli', 'config', '--json'], {
+          encoding: 'utf8', env: { ...process.env, EXPO_NO_DOTENV: '1' },
+        }))
+      : null;
     verifyEasPreview({
-      app: read('app.json').expo,
+      app,
       eas: read('eas.json'),
       platform: process.env.PREVIEW_PLATFORM,
       manifest: read('.github/preview-eas-cli/package.json'),
       lock: read('.github/preview-eas-cli/package-lock.json'),
+      identity,
     });
   }
 }
