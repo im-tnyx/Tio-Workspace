@@ -37,6 +37,20 @@ test('Expo resolves identity only from supplied non-secret environment', () => {
   assert.equal(config.runtimeVersion.policy, 'fingerprint');
 });
 
+test('Expo Go card mode selects SDK runtime without changing the normal preview', () => {
+  const result = resolve({ TNYX_EXPO_GO_CARD: '1' });
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(result.stdout);
+  assert.equal(config.runtimeVersion.policy, 'sdkVersion');
+  assert.equal(config.extra.eas.projectId, identity.EAS_PROJECT_ID);
+});
+
+test('Expo rejects an invalid card mode', () => {
+  const result = resolve({ TNYX_EXPO_GO_CARD: 'true' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Invalid Expo Go card mode/);
+});
+
 for (const name of Object.keys(identity)) {
   test(`Expo rejects missing ${name}`, () => {
     const result = resolve({ [name]: '' });

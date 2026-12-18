@@ -28,7 +28,9 @@ export function verifyOtaBundle(directory, platform) {
     verifyFile(bundle);
     assert(Array.isArray(assets), 'Invalid OTA asset metadata');
     for (const asset of assets) {
-      assert(typeof asset.path === 'string' && /^assets\/[a-f0-9]+$/.test(asset.path),
+      // Metro emits native separators in Windows metadata; the hash-only leaf
+      // still prevents traversal or references outside the exported assets.
+      assert(typeof asset.path === 'string' && /^assets[\\/][a-f0-9]+$/.test(asset.path),
         'Unexpected OTA asset path');
       assert(typeof asset.ext === 'string' && /^[a-z0-9]+$/i.test(asset.ext), 'Unexpected OTA asset extension');
       verifyFile(asset.path);
