@@ -33,6 +33,9 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.CODESPACES_TOKEN }}
       ACCEPTED_SHA: ${{ github.event.workflow_run.head_sha }}
+      EXPO_OWNER: ${{ vars.EXPO_OWNER }}
+      EXPO_SLUG: ${{ vars.EXPO_SLUG }}
+      EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
     steps:
       - name: Require Codespaces API token
         run: |
@@ -92,4 +95,4 @@ jobs:
           CODESPACE_NAME: ${{ steps.select.outputs.name }}
         run: >-
           gh codespace ssh --codespace "$CODESPACE_NAME" --
-          bash /workspaces/Tio-Workspace/scripts/sync-codespace-expo-preview.sh "$ACCEPTED_SHA"
+          bash /workspaces/Tio-Workspace/scripts/sync-codespace-expo-preview.sh "$ACCEPTED_SHA" "$EXPO_OWNER" "$EXPO_SLUG" "$EAS_PROJECT_ID"

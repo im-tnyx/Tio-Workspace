@@ -6,6 +6,8 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'app.json'
+      - 'app.config.ts'
+      - 'eas.json'
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig.json'
@@ -13,29 +15,16 @@ on:
       - 'scripts/**'
       - '.github/workflows/phase1-shell.yml'
       - '.github/workflows/expo-pr-preview.yml'
+      - '.github/workflows/expo-codespaces-preview-worker.yml'
       - '.github/scripts/*expo*preview*'
+      - '.github/scripts/expo-main-card.mjs'
+      - '.github/scripts/verify-expo-ota-bundle.mjs'
       - '.github/scripts/check-expo-live-pr.sh'
       - '.github/scripts/start-preview-codespace.sh'
       - '.github/scripts/verify-expo-live-pr.mjs'
       - '.github/preview-eas-cli/**'
   push:
     branches: [main]
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'app.json'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'tsconfig.json'
-      - 'eslint.config.cjs'
-      - 'scripts/**'
-      - '.github/workflows/phase1-shell.yml'
-      - '.github/workflows/expo-pr-preview.yml'
-      - '.github/scripts/*expo*preview*'
-      - '.github/scripts/check-expo-live-pr.sh'
-      - '.github/scripts/start-preview-codespace.sh'
-      - '.github/scripts/verify-expo-live-pr.mjs'
-      - '.github/preview-eas-cli/**'
 
 permissions:
   contents: read
@@ -43,7 +32,11 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    env:
+      EXPO_OWNER: ${{ vars.EXPO_OWNER }}
+      EXPO_SLUG: ${{ vars.EXPO_SLUG }}
+      EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,7 +70,70 @@ jobs:
         run: npm test
       - name: Verify Expo preview policy
         run: |
-          node --test tests/expo-live-preview.test.mjs tests/expo-preview-recovery.test.mjs
+          node --test tests/expo-live-preview.test.mjs tests/expo-preview-recovery.test.mjs tests/expo-dynamic-config.test.mjs tests/expo-main-card.test.mjs
           bash -n .github/scripts/check-expo-live-pr.sh
           bash -n .github/scripts/start-preview-codespace.sh
           bash -n .github/scripts/sync-expo-pr-live-preview.sh
+          bash -n scripts/sync-codespace-expo-preview.sh
+      - name: Prepare Android and iOS Expo Go card bundles
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TNYX_EXPO_GO_CARD: '1'
+          EXPO_NO_DOTENV: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: node .github/scripts/expo-main-card.mjs prepare "$RUNNER_TEMP/main-card"
+      - name: Upload this main commit's card bundles
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tnyx-main-card-${{ github.sha }}
+          path: ${{ runner.temp }}/main-card
+          if-no-files-found: error
+          retention-days: 1
+
+  publish_main_card:
+    name: Publish main Expo Go Projects card
+    needs: checks
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tio-Workspace'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: eas-preview
+    concurrency:
+      group: tnyx-expo-go-main-card
+      cancel-in-progress: false
+    env:
+      EXPO_OWNER: ${{ vars.EXPO_OWNER }}
+      EXPO_SLUG: ${{ vars.EXPO_SLUG }}
+      EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_NO_DOTENV: '1'
+      TNYX_EXPO_GO_CARD: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Skip obsolete main pushes before credentials
+        id: source
+        run: node .github/scripts/expo-main-card.mjs source
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.source.outputs.publish == 'true'
+        with:
+          node-version: '22'
+      - name: Install locked app and EAS tooling without Expo token
+        if: steps.source.outputs.publish == 'true'
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix .github/preview-eas-cli --ignore-scripts --no-audit --no-fund
+          npm audit signatures --prefix .github/preview-eas-cli
+      - name: Download only this run's prepared SDK bundles
+        if: steps.source.outputs.publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tnyx-main-card-${{ github.sha }}
+          path: ${{ runner.temp }}/main-card
+      - name: Publish and verify both Expo Go launch targets
+        if: steps.source.outputs.publish == 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.PR_PREVIEW_EXPO_TOKEN }}
+        run: node .github/scripts/expo-main-card.mjs publish "$RUNNER_TEMP/main-card"

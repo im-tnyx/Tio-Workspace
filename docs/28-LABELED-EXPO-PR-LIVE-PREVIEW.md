@@ -12,6 +12,26 @@ limit EAS to one platform. Live serves both platforms.
 | `publish_update` | Owner dispatch only | Publish the prebuilt JavaScript bundle to EAS branch `pr-preview`, for a compatible installed preview build |
 | `build_preview` | Owner dispatch only when an installable build is needed | Queue the internal `preview` EAS profile for Android, iOS or both. The operator needs configured signing |
 
+## Main Expo Go Projects card (PR #67, awaiting review)
+
+The proposed [main-card job](../.github/workflows/phase1-shell.yml) runs after
+successful checks on every `main` push, including a merge. It prepares Android
+and iOS SDK-runtime bundles without Expo credentials, then uses the existing
+`eas-preview` Environment for one EAS publication. Only the final publish step
+receives its Expo token. The job verifies the exact latest `main` commit, a
+separate unrouted Expo Go branch, first-branch selection, and both platform
+updates before reporting success. Older queued pushes are skipped.
+
+This path uses the repository-variable Expo identity in
+[PR #67](https://github.com/im-tnyx/Tio-Workspace/pull/67). Normal EAS preview
+builds and `pr-preview` OTA updates retain their fingerprint runtime and channel;
+the card publisher selects SDK runtime only for its own export and update. It
+does not start Codespaces, build an APK/IPA, publish PR source or change a native
+channel. The `eas-preview` token and matching remote `preview` environment must
+be verified before merge. After merge, inspect the Action's update IDs and open
+the Projects card on a compatible Expo Go device. A green Action alone is not
+device launch evidence.
+
 The [legacy Codespaces preview](27-EXPO-GO-CODESPACES-LIVE-PREVIEW.md) stays
 available during rollout. The old standalone manual EAS entry is replaced by
 this workflow. Preview policy tests run with the existing shell checks.

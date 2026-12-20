@@ -3,6 +3,7 @@
     "preview": {
       "distribution": "internal",
       "channel": "pr-preview",
+      "environment": "preview",
       "android": {
         "buildType": "apk"
       }

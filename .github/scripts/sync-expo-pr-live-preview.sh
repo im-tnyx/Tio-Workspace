@@ -5,6 +5,9 @@ set -euo pipefail
 
 readonly target_sha="${1:-}"
 readonly trusted_sha="${2:-}"
+readonly expo_owner="${3:-}"
+readonly expo_slug="${4:-}"
+readonly eas_project_id="${5:-}"
 readonly project_root="/workspaces/Tio-Workspace"
 readonly expected_origin="https://github.com/im-tnyx/Tio-Workspace"
 
@@ -12,6 +15,13 @@ if [[ ! "$target_sha" =~ ^[0-9a-f]{40}$ || ! "$trusted_sha" =~ ^[0-9a-f]{40}$ ]]
   printf 'Refusing preview: expected immutable 40-character head and main SHAs.\n' >&2
   exit 1
 fi
+if [[ "$#" -ne 5 || ! "$expo_owner" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ||
+      ! "$expo_slug" =~ ^[a-z0-9][a-z0-9-]*$ ||
+      ! "$eas_project_id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+  printf 'Refusing preview: trusted Expo identity is missing or invalid.\n' >&2
+  exit 1
+fi
+export EXPO_OWNER="$expo_owner" EXPO_SLUG="$expo_slug" EAS_PROJECT_ID="$eas_project_id"
 
 cd "$project_root"
 if [[ "$(git rev-parse --show-toplevel)" != "$project_root" ]]; then
