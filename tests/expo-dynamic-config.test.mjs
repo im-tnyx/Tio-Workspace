@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -63,4 +64,17 @@ test('Expo rejects a project ID that could change the update URL path', () => {
   const result = resolve({ EAS_PROJECT_ID: `${identity.EAS_PROJECT_ID}/other` });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /EAS_PROJECT_ID/);
+});
+
+test('both Codespaces sync paths accept only a valid EAS project UUID', () => {
+  for (const path of ['.github/scripts/sync-expo-pr-live-preview.sh',
+    'scripts/sync-codespace-expo-preview.sh']) {
+    const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+    const pattern = source.match(/! "\$eas_project_id" =~ (\^[^\s]+) \]\];/)?.[1];
+    assert.ok(pattern, `Missing project ID check in ${path}`);
+    const accepted = new RegExp(pattern);
+    assert.equal(accepted.test(identity.EAS_PROJECT_ID), true, path);
+    assert.equal(accepted.test(`${identity.EAS_PROJECT_ID}/other`), false, path);
+    assert.equal(accepted.test('11111111-2222-3333-4444-55555555555'), false, path);
+  }
 });

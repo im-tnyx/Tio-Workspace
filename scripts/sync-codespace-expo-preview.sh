@@ -16,7 +16,7 @@ if [[ ! "$accepted_sha" =~ ^[0-9a-f]{40}$ ]]; then
 fi
 if [[ "$#" -ne 4 || ! "$expo_owner" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ||
       ! "$expo_slug" =~ ^[a-z0-9][a-z0-9-]*$ ||
-      ! "$eas_project_id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+      ! "$eas_project_id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
   printf 'Refusing sync: trusted Expo identity is missing or invalid.\n' >&2
   exit 1
 fi

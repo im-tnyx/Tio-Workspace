@@ -8,7 +8,7 @@
 | Previous agent | None for this slice |
 | Last commit agent | Codex root; publisher implementation commit `06673bb539d093daec20c0fcfc98553f916f637b` |
 | Approval | Owner explicitly approved adding the prepared publisher to PR #67 and committing/pushing it in the active conversation |
-| Branch | `tnyx/expo-dynamic-config`, Draft [PR #67](https://github.com/im-tnyx/Tio-Workspace/pull/67), based on prior HEAD `b2b9aae7a28efb5df70185f626feae9edba500ad` |
+| Branch | `tnyx/expo-dynamic-config`, [PR #67](https://github.com/im-tnyx/Tio-Workspace/pull/67), based on prior HEAD `b2b9aae7a28efb5df70185f626feae9edba500ad` |
 | Base / dependency | PR #67 supplies environment-driven Expo identity and the main-card publisher together; review, merge and hosted publication remain separate gates |
 | Project item | Project #6 discovery/synchronization pending; no private item identity recorded |
 | Latest Project sync | `PROJECT_SYNC_PENDING`; the read-only Project CLI attempt on 2026-12-18 was unavailable; no item write or readback claimed |
@@ -56,3 +56,13 @@ reconciliation: `PROJECT_SYNC_PENDING` until exact current item discovery and
 field readback are available. After PR #67 receives review and separate merge
 approval, verify the Action run, EAS branch and both updates, then test the
 actual Expo Go card on a compatible device.
+
+At PR HEAD `1b8d8a436cd29433828fa3546571ccaead775bcd`, a new independent
+read-only AI review reported two UUID regex concerns in Codespaces sync scripts.
+Direct source readback showed the labeled Live regex already used the correct
+`8-4-4-4-12` shape, so that finding was not reproduced. The legacy sync regex
+used `8-4-4-12` and rejected every valid project UUID. The correction adds the
+missing group and a source-contract test for both paths. Targeted Expo tests
+passed 14/14 and `npm run verify` passed 22/22. This local correction does not
+establish hosted Codespaces or EAS behavior. PR #67 is now ready for review,
+but no formal approval or required App-owned guard result was observed.
