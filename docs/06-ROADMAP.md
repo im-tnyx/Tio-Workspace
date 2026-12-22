@@ -8,11 +8,11 @@
 </div>
 
 > [!NOTE]
-> **Status (2026-11-15):** Phase 1.1 mock UI shell merged via [PR #11](https://github.com/im-tnyx/Tio-Workspace/pull/11); real Auth, local workout data and feature implementation have not started.
+> **Historical status (2026-11-15):** Phase 1.1 mock UI shell merged via [PR #11](https://github.com/im-tnyx/Tio-Workspace/pull/11). The development-only local Auth prototype merged later via PR #68; hosted Auth and workout storage remain gated.
 
 ---
 
-**Current phase:** Phase 1.1 mock Expo UI shell merged. Product/phase decisions continue; no real authentication, persistent workout storage, deployment or release exists.
+**Current phase:** Phase 1.1 mock Expo UI shell and a development-only local Auth prototype have merged. The local B2 implementation is not hosted or release Auth. Persistent workout storage, production Auth, deployment and release remain gated.
 
 ## Phase 0 — Planning and decisions (OPEN FOLLOW-UPS)
 - [x] Establish repository with README and separate planning documents.
@@ -23,9 +23,10 @@
 - [ ] Agree on design style and decide platform/dev-build requirements.
 **Exit:** Each further implementation slice needs owner-approved scope and its applicable [Phase 1 readiness/security gates](21-PHASE-1-READINESS.md). Phase 1.1 mock-shell approval did not authorize later slices.
 
-## Phase 1 — Foundational offline MVP (1.1 MOCK SHELL MERGED; OTHERS NOT STARTED)
+## Phase 1 — Foundational offline MVP (MOCK SHELL + LOCAL AUTH PROTOTYPE MERGED; RELEASE GATED)
 - [x] **Phase 1.1** Expo TypeScript mock-shell, routing, navigation and lint/test tooling — [merged PR #11](https://github.com/im-tnyx/Tio-Workspace/pull/11); native QA remains incomplete.
 - [ ] Supabase Auth: signup/login/logout/forgot password, verified identity and persistent session.
+- [x] Development-only local B2 Auth prototype, OTP signup/recovery and isolated provider integration — [merged PR #68](https://github.com/im-tnyx/Tio-Workspace/pull/68). Hosted provider, real delivery and release security acceptance remain blocked.
 - [ ] Initial offline session gate and **single-account installation binding**; no add-account or switch-account flow.
 - [ ] SQLite schema/migrations, repository layer, SQLCipher/native build checks.
 - [ ] Exercise library, plans, start/stop workout, sets/reps/weights, history.
