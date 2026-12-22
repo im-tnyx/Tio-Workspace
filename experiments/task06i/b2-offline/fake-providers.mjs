@@ -47,19 +47,20 @@ export class FakeAuthAdmin {
     if (this.failAfterMutation) { this.failAfterMutation = false; throw new Error('provider_timeout_after_mutation'); }
     return id;
   }
-  async enrollPassword({ userId, password, operationId }) {
+  async enrollPassword({ userId, email, password, operationId }) {
     if (this.#operations.has(operationId)) return this.#operations.get(operationId);
     const user = [...this.#users.values()].find(item => item.id === userId);
-    if (!user || !user.provisional) throw new Error('provider_wrong_lifecycle');
+    if (!user || user.email !== email) throw new Error('provider_wrong_identity');
+    if (!user.provisional) throw new Error('provider_wrong_lifecycle');
     Object.assign(user, this.#passwordRecord(password), { provisional: false });
     this.#operations.set(operationId, userId);
     if (this.failAfterMutation) { this.failAfterMutation = false; throw new Error('provider_timeout_after_mutation'); }
     return userId;
   }
-  async resetPassword({ userId, password, operationId }) {
+  async resetPassword({ userId, email, password, operationId }) {
     if (this.#operations.has(operationId)) return this.#operations.get(operationId);
     const user = [...this.#users.values()].find(item => item.id === userId);
-    if (!user) throw new Error('provider_wrong_identity');
+    if (!user || user.email !== email) throw new Error('provider_wrong_identity');
     Object.assign(user, this.#passwordRecord(password));
     this.#sessions.delete(userId);
     this.#operations.set(operationId, userId);

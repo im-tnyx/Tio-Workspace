@@ -301,7 +301,7 @@ test('offline PostgreSQL integration against approved disposable database',
       for (let i = 0; i < warmupPerPath + measuredPerPath; i++) {
         const existing = freshEmail('timing-existing');
         const userId = await admin.createProvisional({ email: existing, operationId: randomUUID() });
-        await admin.enrollPassword({ userId, password: 'synthetic-timing-password-123',
+        await admin.enrollPassword({ userId, email: existing, password: 'synthetic-timing-password-123',
           operationId: randomUUID() });
         await db.exec(`INSERT INTO private_auth.identity_lifecycle
           (user_id, normalized_email, lifecycle_stage, enrolled_at)

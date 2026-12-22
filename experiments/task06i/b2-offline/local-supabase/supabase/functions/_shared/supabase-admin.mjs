@@ -75,16 +75,19 @@ export class LocalSupabaseAuthAdmin {
       throw fail('admin_identity_mismatch');
     return user.id;
   }
-  async #setPassword({ userId, password, operationId, provisional }) {
-    if (!uuid.test(userId ?? '') || !uuid.test(operationId ?? '')) throw fail('invalid_operation_binding');
+  async #setPassword({ userId, email, password, operationId, provisional }) {
+    if (!uuid.test(userId ?? '') || !uuid.test(operationId ?? '') ||
+        typeof email !== 'string' || !email.trim()) throw fail('invalid_operation_binding');
+    const expectedEmail = emailKey(email);
     const before = await this.getById(userId);
+    if (before.email !== expectedEmail) throw fail('admin_identity_mismatch');
     if (before.provisional !== provisional) throw fail('admin_lifecycle_mismatch');
     const updated = this.#user(await this.#request('PUT', `/admin/users/${userId}`, {
       password,
       ...(provisional ? { email_confirm: true } : {}),
       app_metadata: { ...before.appMetadata, b2_provisional: false, b2_operation_id: operationId },
     }));
-    if (updated.id !== userId || updated.email !== before.email || updated.provisional ||
+    if (updated.id !== userId || updated.email !== expectedEmail || updated.provisional ||
         updated.operationId !== operationId) throw fail('admin_identity_mismatch');
     return updated.id;
   }

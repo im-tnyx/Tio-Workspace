@@ -238,9 +238,10 @@ export class OfflineAuthGateway {
     const op = await this.store.claim({ email, purpose, grantId, operationType: type, clock: this.clock });
     try {
       await this.store.begin(op.id);
+      const input = { userId: op.targetUserId, email: op.email, password, operationId: op.id };
       const userId = purpose === Purpose.signup
-        ? await this.admin.enrollPassword({ userId: op.targetUserId, password, operationId: op.id })
-        : await this.admin.resetPassword({ userId: op.targetUserId, password, operationId: op.id });
+        ? await this.admin.enrollPassword(input)
+        : await this.admin.resetPassword(input);
       return await this.store.complete(op.id, userId);
     } catch {
       await this.store.quarantine(op.id);

@@ -48,7 +48,8 @@ test('Admin operations use server key, bind identity and never retry ambiguous m
   const admin = new LocalSupabaseAuthAdmin({ url: origin, serviceKey: key, fetchImpl });
   assert.equal(await admin.createProvisional({ email: 'SYNTHETIC@example.invalid', operationId }), id);
   assert.equal((await admin.inspectOperation({ email: 'synthetic@example.invalid', operationId })).id, id);
-  assert.equal(await admin.enrollPassword({ userId: id, password: 'synthetic-local-password-123',
+  assert.equal(await admin.enrollPassword({ userId: id, email: 'SYNTHETIC@example.invalid',
+    password: 'synthetic-local-password-123',
     operationId }), id);
   assert.equal((await admin.getById(id)).provisional, false);
   assert.equal(calls.filter(call => call.options.method === 'POST').length, 1);
@@ -60,6 +61,43 @@ test('Admin operations use server key, bind identity and never retry ambiguous m
   await assert.rejects(ambiguous.createProvisional({ email: 'unknown@example.invalid',
     operationId: randomUUID() }), /admin_outcome_indeterminate/);
   assert.equal(ambiguousCalls, 1);
+});
+
+test('Admin refuses password mutation when provider email has drifted from the OTP identity', async () => {
+  for (const provisional of [true, false]) {
+    const id = randomUUID();
+    let putCount = 0;
+    const admin = new LocalSupabaseAuthAdmin({ url: origin, serviceKey: key,
+      fetchImpl: async (_url, options) => {
+        if (options.method === 'PUT') putCount++;
+        return Response.json({ id, email: 'different@example.invalid',
+          app_metadata: { b2_provisional: provisional } });
+      } });
+    const input = { userId: id, email: 'verified@example.invalid',
+      password: 'synthetic-local-password-123', operationId: randomUUID() };
+    await assert.rejects(provisional ? admin.enrollPassword(input) : admin.resetPassword(input),
+      /admin_identity_mismatch/);
+    assert.equal(putCount, 0);
+  }
+});
+
+test('Admin detects a changed identity in the password update response', async () => {
+  const id = randomUUID();
+  const operationId = randomUUID();
+  let putCount = 0;
+  const admin = new LocalSupabaseAuthAdmin({ url: origin, serviceKey: key,
+    fetchImpl: async (_url, options) => {
+      if (options.method === 'PUT') {
+        putCount++;
+        return Response.json({ id, email: 'different@example.invalid',
+          app_metadata: { b2_provisional: false, b2_operation_id: operationId } });
+      }
+      return Response.json({ id, email: 'verified@example.invalid',
+        app_metadata: { b2_provisional: false } });
+    } });
+  await assert.rejects(admin.resetPassword({ userId: id, email: 'verified@example.invalid',
+    password: 'synthetic-local-password-123', operationId }), /admin_identity_mismatch/);
+  assert.equal(putCount, 1);
 });
 
 test('Edge HTTP contract rejects direct mutation and hides internal errors', async () => {
