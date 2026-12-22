@@ -1,5 +1,11 @@
 {
   "build": {
+    "development": {
+      "developmentClient": true,
+      "distribution": "internal",
+      "channel": "auth-local-development",
+      "android": { "buildType": "apk" }
+    },
     "preview": {
       "distribution": "internal",
       "channel": "pr-preview",

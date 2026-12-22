@@ -1,5 +1,6 @@
 import { Stack } from 'expo-router';
 import { AppearanceProvider, useAppearance } from '@/shared/theme/AppearanceProvider';
+import { DevelopmentAuthProvider } from '@/bootstrap/DevelopmentAuthProvider';
 
 function AppStack() {
   const { colors } = useAppearance();
@@ -7,5 +8,5 @@ function AppStack() {
     contentStyle: { backgroundColor: colors.background } }} />;
 }
 export default function RootLayout() {
-  return <AppearanceProvider><AppStack /></AppearanceProvider>;
+  return <AppearanceProvider><DevelopmentAuthProvider><AppStack /></DevelopmentAuthProvider></AppearanceProvider>;
 }

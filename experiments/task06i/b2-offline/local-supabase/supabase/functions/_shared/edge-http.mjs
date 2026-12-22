@@ -1,0 +1,50 @@
+import { createLocalHandlers } from './handlers.mjs';
+
+const routes = Object.freeze({
+  '/signup/request': 'requestSignupOtp',
+  '/signup/verify': 'verifySignupOtp',
+  '/signup/enroll': 'enrollPassword',
+  '/recovery/request': 'requestRecoveryOtp',
+  '/recovery/verify': 'verifyRecoveryOtp',
+  '/recovery/reset': 'resetPassword',
+});
+const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers });
+const readSmallJson = async request => {
+  const reader = request.body?.getReader();
+  if (!reader) throw new Error('invalid_request');
+  const chunks = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > 2048) throw new Error('request_too_large');
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  }
+  const body = new Uint8Array(bytes);
+  let offset = 0;
+  for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
+};
+
+export function createEdgeHttpHandler(gateway) {
+  const handlers = createLocalHandlers(gateway);
+  return async request => {
+    const route = new URL(request.url).pathname.replace(/^.*\/b2-auth/, '');
+    const operation = routes[route];
+    if (request.method !== 'POST' || !operation ||
+        request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json' ||
+        Number(request.headers.get('content-length') ?? 0) > 2048)
+      return json(400, { error: 'request_rejected' });
+    try {
+      const result = await handlers[operation](await readSmallJson(request));
+      return json(result.status, result.body);
+    } catch { return json(400, { error: 'request_rejected' }); }
+  };
+}

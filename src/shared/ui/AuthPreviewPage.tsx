@@ -19,13 +19,14 @@ export function useAuthAvailableHeight(): number | null {
 // Shared fixed, non-scrolling auth page. Its persistent CTA is positioned from
 // the actual root-view bottom in window coordinates, not physical screen height.
 export function AuthPreviewPage({
-  onBack, children, headerActionLabel, onHeaderAction,
-  footerLabel, footerDisabled, footerKeepAppearance = false, footerNotice, onFooterPress,
+  onBack, children, headerActionLabel, onHeaderAction, headerActionDisabled = false,
+  footerLabel, footerDisabled, footerKeepAppearance = false, footerNotice, compactFooterNotice, onFooterPress,
 }: {
   onBack: () => void; children: ReactNode;
-  headerActionLabel?: string; onHeaderAction?: () => void;
+  headerActionLabel?: string; onHeaderAction?: () => void; headerActionDisabled?: boolean;
   footerLabel: string; footerDisabled: boolean; footerKeepAppearance?: boolean;
   footerNotice?: string;
+  compactFooterNotice?: string;
   onFooterPress: () => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -162,7 +163,8 @@ export function AuthPreviewPage({
     }}>
       <TopBar variant="auth" onBack={onBack} safeAreaTop={insets.top}
         actionLabel={showKeyboardEscape ? copy('hideKeyboard') : headerActionLabel}
-        onAction={showKeyboardEscape ? Keyboard.dismiss : onHeaderAction} />
+        onAction={showKeyboardEscape ? Keyboard.dismiss : onHeaderAction}
+        actionDisabled={showKeyboardEscape ? false : headerActionDisabled} />
     </View>
 
     {/* Only in the extreme compact keyboard state, reserve the absolute
@@ -196,7 +198,7 @@ export function AuthPreviewPage({
         numberOfLines={smallKeyboardNotice ? 1 : undefined}
         style={[typography.caption, {
           color: colors.muted, textAlign: 'center',
-        }]}>{smallKeyboardNotice ? copy('authPreviewCompactNotice') : footerNotice}</Text> : null}
+        }]}>{smallKeyboardNotice ? compactFooterNotice ?? copy('authPreviewCompactNotice') : footerNotice}</Text> : null}
       <Button size="onboarding" label={footerLabel} onPress={onFooterPress}
         disabledTone="soft" disabled={footerDisabled}
         disabledAppearance={footerKeepAppearance ? 'enabled' : 'muted'}

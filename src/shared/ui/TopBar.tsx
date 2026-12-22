@@ -6,6 +6,7 @@ import { SurfaceMaterial } from './SurfaceMaterial';
 
 type TopBarProps = {
   actionLabel?: string;
+  actionDisabled?: boolean;
   onAction?: () => void;
 } & (
   | { variant: 'root'; title: string; onBack?: never; safeAreaTop?: never }
@@ -65,6 +66,8 @@ export function TopBar(props: TopBarProps) {
         {props.actionLabel && props.onAction ? <Pressable
           onPress={props.onAction} accessibilityRole="button"
           accessibilityLabel={props.actionLabel}
+          disabled={props.actionDisabled}
+          accessibilityState={{ disabled: !!props.actionDisabled }}
           style={({ pressed }) => ({
             minHeight: topBarSizes.backTouchTarget,
             justifyContent: 'center',

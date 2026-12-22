@@ -19,6 +19,16 @@ export const en = {
   // Brief visible copy in extreme keyboard-open space; the full safety notice
   // remains the accessibility label and returns when the keyboard closes.
   authPreviewCompactNotice: 'UI preview only',
+  authLocalSafetyNotice: 'Local development Auth. Use synthetic accounts and passwords only.',
+  authLocalCompactNotice: 'Local development Auth only',
+  authResendCode: 'Resend code',
+  authResendRequestTitle: 'Request received',
+  authResendRequestNotice: 'If this address is eligible and resend limits allow, a new code may be issued. Use the latest code.',
+  authLocalEmailIntro: 'Request a verification code for your synthetic local account.',
+  authLocalOtpIntro: 'Enter the six-digit code issued by the local test service.',
+  authLocalRecoveryOtpIntro: 'Enter the recovery code issued by the local test service.',
+  authLocalEnrollmentIntro: 'Choose a password for your synthetic local account.',
+  authLocalNewPasswordIntro: 'Choose a new password for your synthetic local account.',
   forgotPassword: 'Forgot password',
   confirmEmail: 'Confirm your email address',
   confirmEmailIntro: 'Enter the email address associated with this account.',

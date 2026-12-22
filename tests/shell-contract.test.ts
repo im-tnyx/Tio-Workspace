@@ -219,7 +219,7 @@ test('post-Welcome auth uses persistent parent header and CTA, middle-only step 
   assert.match(page, /footerNotice \? <Text/);
   assert.doesNotMatch(middle, /<Button(?:\s|>)/);
   assert.doesNotMatch(middle, /\{footerNotice\}/);
-  assert.match(controller, /footerDisabled=\{!canContinueAuthPreview/);
+  assert.match(controller, /footerDisabled=\{busy \|\| !canContinueAuthPreview/);
   assert.match(welcome, /actionPlacement="bottom"/);
 });
 
@@ -328,7 +328,7 @@ test('auth form adapts to measured keyboard space without scrolling or clipping 
   assert.doesNotMatch(page, /setCompactKeyboardNotice|useEffect\(/);
   assert.match(page, /accessibilityLabel=\{footerNotice\}/);
   assert.match(page, /numberOfLines=\{smallKeyboardNotice \? 1 : undefined\}/);
-  assert.match(page, /smallKeyboardNotice \? copy\('authPreviewCompactNotice'\) : footerNotice/);
+  assert.match(page, /smallKeyboardNotice \? compactFooterNotice \?\? copy\('authPreviewCompactNotice'\) : footerNotice/);
   assert.equal(copy('authPreviewCompactNotice'), 'UI preview only');
   assert.match(copy('authPreviewSafetyNotice'), /Do not enter a real password/);
   assert.match(page, /showKeyboardEscape \? copy\('hideKeyboard'\) : headerActionLabel/);

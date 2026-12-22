@@ -46,6 +46,22 @@ test('Expo Go card mode selects SDK runtime without changing the normal preview'
   assert.equal(config.extra.eas.projectId, identity.EAS_PROJECT_ID);
 });
 
+test('local Auth uses a separate native identity and cannot enter the Expo Go card', () => {
+  const result = resolve({ EXPO_PUBLIC_AUTH_MODE: 'local-b2' });
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(result.stdout);
+  assert.equal(config.owner, identity.EXPO_OWNER);
+  assert.equal(config.slug, identity.EXPO_SLUG);
+  assert.equal(config.extra.eas.projectId, identity.EAS_PROJECT_ID);
+  assert.equal(config.android.package, 'com.tnyx.tio.localauth');
+  assert.equal(config.ios.bundleIdentifier, 'com.tnyx.tio.localauth');
+  assert.equal(config.updates.enabled, false);
+  assert.equal(config.runtimeVersion.policy, 'fingerprint');
+  const card = resolve({ EXPO_PUBLIC_AUTH_MODE: 'local-b2', TNYX_EXPO_GO_CARD: '1' });
+  assert.notEqual(card.status, 0);
+  assert.match(card.stderr, /Local Auth cannot be published/);
+});
+
 test('Expo rejects an invalid card mode', () => {
   const result = resolve({ TNYX_EXPO_GO_CARD: 'true' });
   assert.notEqual(result.status, 0);

@@ -21,6 +21,7 @@
     "expo-env.d.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "experiments/task06i/b2-offline/local-supabase/supabase/functions"
   ]
 }

@@ -234,7 +234,7 @@ test('OTA exports without credentials and EAS only runs on manual dispatch', () 
   assert.doesNotMatch(easJob, /npm run|npx|auto-submit|secrets\.PR_PREVIEW_CODESPACES_TOKEN/);
 });
 
-test('EAS config requires trusted identity, preview-only configuration and pinned CLI integrity', () => {
+test('EAS config keeps local development separate from trusted preview and pins CLI integrity', () => {
   const environment = {
     EXPO_OWNER: 'example-owner', EXPO_SLUG: 'example-slug',
     EAS_PROJECT_ID: '11111111-2222-4333-8444-555555555555',
@@ -259,14 +259,23 @@ test('EAS config requires trusted identity, preview-only configuration and pinne
   assert.throws(() => verifyStaticExpoIdentity({ ...staticApp, owner: 'hardcoded' }), /Static app.json/);
   assert.throws(() => verifyEasPreview({ ...args, platform: 'web' }), /platform/);
   assert.throws(() => verifyEasPreview({ ...args, app: { ...args.app, slug: 'wrong-preview-slug' } }), /slug/);
+  assert.throws(() => verifyEasPreview({ ...args, eas: {
+    build: { ...args.eas.build, development: {
+      ...args.eas.build.development, channel: 'pr-preview',
+    } },
+  } }), /development profile/);
   for (const change of [{ distribution: 'store' }, { channel: 'production' }, { environment: 'production' }]) {
-    const eas = { build: { preview: { ...args.eas.build.preview, ...change } } };
+    const eas = { build: {
+      ...args.eas.build, preview: { ...args.eas.build.preview, ...change },
+    } };
     assert.throws(() => verifyEasPreview({ ...args, eas }));
   }
   for (const change of [{ channel: 'production' }, { environment: 'production' },
     { distribution: 'store' }, { developmentClient: true }]) {
     const preview = { ...args.eas.build.preview, ios: change };
-    assert.throws(() => verifyEasPreview({ ...args, eas: { build: { preview } } }));
+    assert.throws(() => verifyEasPreview({ ...args, eas: {
+      build: { ...args.eas.build, preview },
+    } }));
   }
   const lock = structuredClone(args.lock);
   lock.packages['node_modules/eas-cli'].integrity = '';

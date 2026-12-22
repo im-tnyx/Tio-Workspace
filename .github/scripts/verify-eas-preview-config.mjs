@@ -31,7 +31,14 @@ export function verifyEasPreview({ app, eas, platform, manifest, lock, identity 
     assert.equal(app.runtimeVersion?.policy, 'fingerprint', 'Unexpected runtime policy');
   }
 
-  assert.deepEqual(Object.keys(eas.build ?? {}), ['preview'], 'Expected only the preview build profile');
+  assert.deepEqual(Object.keys(eas.build ?? {}), ['development', 'preview'],
+    'Expected only the local development and preview build profiles');
+  assert.deepEqual(eas.build.development, {
+    developmentClient: true,
+    distribution: 'internal',
+    channel: 'auth-local-development',
+    android: { buildType: 'apk' },
+  }, 'Local Auth development profile changed');
   const profile = eas.build.preview;
   assert.equal(profile.android?.buildType, 'apk', 'Expected an Android preview APK');
   for (const config of [profile, profile.android, profile.ios]) {
