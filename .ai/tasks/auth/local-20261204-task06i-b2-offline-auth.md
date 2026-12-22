@@ -9,7 +9,7 @@
 | Last commit agent | Codex root. Preserved source checkpoint `60a4d61dbed3d8db63381d5324082335f3750b35`; published B2 review source commit `756871dbe0da8793e0efdde9ba950e22db7f7903`. Verify the latest task receipt from the Git branch tip. |
 | Branch | tnyx/06i-b2-review, Draft PR #68; source commit `756871dbe0da8793e0efdde9ba950e22db7f7903` was pushed and read back before the Expo integration update. |
 | Approval | Owner-approved offline sequencing exception, local provider validation and development UI. Owner accepted the Android OTP screen UX and authorized the clean review branch commit and push on 2026-12-17. Draft PR #68 is open; merge, hosted work and release remain separately gated. |
-| Tracking | Task 06I-B2 local tracking item in [Project #6](https://github.com/users/im-tnyx/projects/6). In Review / Local / Offline Verified. [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63) remains OPEN / Blocked. |
+| Tracking | Task 06I-B2 local tracking item in [Project #6](https://github.com/users/im-tnyx/projects/6). `PROJECT_SYNC_PENDING`: PR #68 item was read back as Backlog after a field-write scope denial. [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63) remains OPEN / Blocked. |
 
 ## Scope and boundaries
 
@@ -35,6 +35,8 @@ The PR #68 Expo integration combines the merged PR #67 environment-driven Expo o
 PR #68 CI exposed a pinned Linux fixture assumption: the first integration tip was a two-parent merge commit, while the protected Task 06I-B1 native admission fixture compares its observed parent string with one exact parent SHA. The fixture returned `TEMP_AUTH_ADMISSION_BLOCKED` in that shape. No B1 source, trust rule or historical evidence was changed. At the subsequent single-parent tip `780aba0efbe96a843f26b01ad3ede56598305a95`, the pinned Linux, security contract, PostgreSQL parity, attribution and repository checks completed successfully. A later source commit needs its own CI readback.
 
 An independent read-only PR #68 review at `780aba0efbe96a843f26b01ad3ede56598305a95` found that Admin password operations checked the OTP email only after mutation. The local provider delta now carries the operation email into enrollment/recovery, rejects a mismatched provider email before `PUT`, and validates the update response. Fake-backed operations use the same email binding. Targeted local Auth/provider tests **23/23 PASS** and repository `npm run verify` **33/33 PASS** on the working delta. Independent delta re-review found the already-present drift case mitigated; a provider email change between Admin `GET` and `PUT` remains a race that post-response quarantine cannot undo. This is not an atomic hosted-provider guarantee. The prior PostgreSQL and local Supabase runtime checkpoints were not rerun for this delta, and current-PR CI must be checked on its eventual commit.
+
+Project #6 reconciliation attempted at 2026-12-22T06:36Z after the provider fix: existing PR #68 item and current field options were discovered, but the first Status write was denied because the CLI token lacks `project` scope. Readback still showed Backlog. No Project value was changed and no credential or scope change was attempted. `PROJECT_SYNC_PENDING`; an owner-controlled Project-capable session must rediscover the item, sync its local review fields and verify readback.
 
 ## Remaining gates
 
