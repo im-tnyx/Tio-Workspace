@@ -7,8 +7,8 @@
 | Implementation owner | Codex root |
 | Previous agent | None for this implementation slice |
 | Last commit agent | Codex root. Preserved source checkpoint `60a4d61dbed3d8db63381d5324082335f3750b35`; published B2 review source commit `756871dbe0da8793e0efdde9ba950e22db7f7903`. Verify the latest task receipt from the Git branch tip. |
-| Branch | tnyx/06i-b2-review, based on verified main; source commit `756871dbe0da8793e0efdde9ba950e22db7f7903` pushed and read back. |
-| Approval | Owner-approved offline sequencing exception, local provider validation and development UI. Owner accepted the Android OTP screen UX and authorized the clean review branch commit and push on 2026-12-17. Draft PR, merge, hosted work and release remain separately gated. |
+| Branch | tnyx/06i-b2-review, Draft PR #68; source commit `756871dbe0da8793e0efdde9ba950e22db7f7903` was pushed and read back before the Expo integration update. |
+| Approval | Owner-approved offline sequencing exception, local provider validation and development UI. Owner accepted the Android OTP screen UX and authorized the clean review branch commit and push on 2026-12-17. Draft PR #68 is open; merge, hosted work and release remain separately gated. |
 | Tracking | Task 06I-B2 local tracking item in [Project #6](https://github.com/users/im-tnyx/projects/6). In Review / Local / Offline Verified. [Issue #63](https://github.com/im-tnyx/Tio-Workspace/issues/63) remains OPEN / Blocked. |
 
 ## Scope and boundaries
@@ -28,7 +28,9 @@ Android development mode requires explicit local configuration and the developme
 | Source checks | Repository 33/33 and local gateway/provider unit tests 21/21 at the tested source. Independent source/security delta reviews passed for the reviewed changes. |
 | Owner UX | Android OTP screen accepted. The floating development Tools badge was moved clear of the Resend action. |
 
-The original local preservation branch retains the detailed run procedure, earlier failures, source-bound device receipts and private evidence. This review branch carries final runtime source and the sanitized summaries. Historical synthetic failure state remains retained. The local fixed-code fixture demonstrates challenge supersession and purpose separation. Hosted email delivery and immediate access-token invalidation are separate verification items. The owner authorized the clean review branch commit and push; remote source commit readback matched `756871dbe0da8793e0efdde9ba950e22db7f7903`. No Draft PR or merge was performed.
+The original local preservation branch retains the detailed run procedure, earlier failures, source-bound device receipts and private evidence. This review branch carries final runtime source and the sanitized summaries. Historical synthetic failure state remains retained. The local fixed-code fixture demonstrates challenge supersession and purpose separation. Hosted email delivery and immediate access-token invalidation are separate verification items. The owner authorized the clean review branch commit and push; remote source commit readback matched `756871dbe0da8793e0efdde9ba950e22db7f7903`. Draft PR #68 is open; it has not merged.
+
+The PR #68 Expo integration combines the merged PR #67 environment-driven Expo owner, slug, project ID and main-card runtime with the development-only B2 native identifier and disabled local OTA updates. It rejects simultaneous local Auth and Expo Go card modes. The EAS preview profile retains its required `preview` environment, while the local development profile remains separate; local configuration now requires the three non-secret Expo identity variables. The merged Expo SDK dependency versions and compatible `expo-dev-client` patch are in the lockfile. Repository verify 33/33, local B2 tests 21/21, targeted Expo config/card tests 15/15, EAS profile test 1/1 and offline `expo:check` passed after integration. The full Expo policy suite had two Windows executor failures (shell lookup and symlink creation); these are not reported as source PASS. Current-PR CI and review remain pending.
 
 ## Remaining gates
 

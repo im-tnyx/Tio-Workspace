@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { verifyOtaBundle } from '../.github/scripts/verify-expo-ota-bundle.mjs';
-import { verifyEasPreview, verifyPreviewChannels } from '../.github/scripts/verify-eas-preview-config.mjs';
+import { expectedExpoIdentity, verifyEasPreview, verifyPreviewChannels, verifyStaticExpoIdentity } from '../.github/scripts/verify-eas-preview-config.mjs';
 import { verifyExpoLivePr } from '../.github/scripts/verify-expo-live-pr.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -109,7 +109,7 @@ test('accepts raw Git tree output from two immutable commits', () => {
 });
 
 function readRepoFile(path) {
-  return readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+  return readFileSync(new URL('../' + path, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 }
 
 for (const operation of ['publish_update', 'build_preview']) {
@@ -234,25 +234,48 @@ test('OTA exports without credentials and EAS only runs on manual dispatch', () 
   assert.doesNotMatch(easJob, /npm run|npx|auto-submit|secrets\.PR_PREVIEW_CODESPACES_TOKEN/);
 });
 
-test('EAS config requires this project, preview-only configuration and pinned CLI integrity', () => {
+test('EAS config keeps local development separate from trusted preview and pins CLI integrity', () => {
+  const environment = {
+    EXPO_OWNER: 'example-owner', EXPO_SLUG: 'example-slug',
+    EAS_PROJECT_ID: '11111111-2222-4333-8444-555555555555',
+  };
+  const identity = expectedExpoIdentity(environment);
+  const staticApp = JSON.parse(readRepoFile('app.json')).expo;
+  verifyStaticExpoIdentity(staticApp);
   const args = {
-    app: JSON.parse(readRepoFile('app.json')).expo,
+    app: {
+      ...staticApp, owner: identity.owner, slug: identity.slug,
+      updates: { url: `https://u.expo.dev/${identity.projectId}` },
+      extra: { eas: { projectId: identity.projectId } },
+    },
     eas: JSON.parse(readRepoFile('eas.json')),
     manifest: JSON.parse(readRepoFile('.github/preview-eas-cli/package.json')),
     lock: JSON.parse(readRepoFile('.github/preview-eas-cli/package-lock.json')),
     platform: 'all',
+    identity,
   };
   verifyEasPreview(args);
+  assert.throws(() => expectedExpoIdentity({ ...environment, EAS_PROJECT_ID: '' }), /EAS_PROJECT_ID/);
+  assert.throws(() => verifyStaticExpoIdentity({ ...staticApp, owner: 'hardcoded' }), /Static app.json/);
   assert.throws(() => verifyEasPreview({ ...args, platform: 'web' }), /platform/);
   assert.throws(() => verifyEasPreview({ ...args, app: { ...args.app, slug: 'wrong-preview-slug' } }), /slug/);
+  assert.throws(() => verifyEasPreview({ ...args, eas: {
+    build: { ...args.eas.build, development: {
+      ...args.eas.build.development, channel: 'pr-preview',
+    } },
+  } }), /development profile/);
   for (const change of [{ distribution: 'store' }, { channel: 'production' }, { environment: 'production' }]) {
-    const eas = { build: { preview: { ...args.eas.build.preview, ...change } } };
+    const eas = { build: {
+      ...args.eas.build, preview: { ...args.eas.build.preview, ...change },
+    } };
     assert.throws(() => verifyEasPreview({ ...args, eas }));
   }
   for (const change of [{ channel: 'production' }, { environment: 'production' },
     { distribution: 'store' }, { developmentClient: true }]) {
     const preview = { ...args.eas.build.preview, ios: change };
-    assert.throws(() => verifyEasPreview({ ...args, eas: { build: { preview } } }));
+    assert.throws(() => verifyEasPreview({ ...args, eas: {
+      build: { ...args.eas.build, preview },
+    } }));
   }
   const lock = structuredClone(args.lock);
   lock.packages['node_modules/eas-cli'].integrity = '';

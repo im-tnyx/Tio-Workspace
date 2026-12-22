@@ -1,17 +1,41 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 import { withProjectBuildGradle } from 'expo/config-plugins';
 
+function requiredEnv(name: string, pattern: RegExp): string {
+  const value = process.env[name]?.trim();
+  if (!value || !pattern.test(value)) {
+    throw new Error(`Missing or invalid Expo configuration: ${name}`);
+  }
+  return value;
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => {
+  const cardMode = process.env.TNYX_EXPO_GO_CARD;
+  if (cardMode && cardMode !== '1') {
+    throw new Error('Invalid Expo Go card mode');
+  }
   const local = process.env.EXPO_PUBLIC_AUTH_MODE === 'local-b2';
+  if (local && cardMode === '1') {
+    throw new Error('Local Auth cannot be published on the Expo Go card');
+  }
+  const owner = requiredEnv('EXPO_OWNER', /^[a-zA-Z0-9][a-zA-Z0-9-]*$/);
+  const slug = requiredEnv('EXPO_SLUG', /^[a-z0-9][a-z0-9-]*$/);
+  const projectId = requiredEnv('EAS_PROJECT_ID',
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+
   const result: ExpoConfig = {
     ...config,
-    name: local ? 'Tnyx Local Auth' : config.name!,
-    slug: config.slug!,
+    name: local ? 'Tnyx Local Auth' : config.name ?? 'Tnyx',
+    owner,
+    slug,
     scheme: local ? 'tnyx-local-auth' : config.scheme,
     android: { ...config.android, package: local ? 'com.tnyx.tio.localauth' : config.android?.package },
     ios: { ...config.ios, bundleIdentifier: local ? 'com.tnyx.tio.localauth' : config.ios?.bundleIdentifier },
-    // Local integration must never download or publish the release OTA channel.
-    updates: local ? { ...config.updates, enabled: false } : config.updates,
+    runtimeVersion: cardMode === '1' ? { policy: 'sdkVersion' } : config.runtimeVersion,
+    updates: local
+      ? { ...config.updates, url: `https://u.expo.dev/${projectId}`, enabled: false }
+      : { ...config.updates, url: `https://u.expo.dev/${projectId}` },
+    extra: { ...config.extra, eas: { ...config.extra?.eas, projectId } },
     plugins: [...(config.plugins ?? []), 'expo-secure-store'],
   };
   if (!local || process.platform !== 'win32') return result;
