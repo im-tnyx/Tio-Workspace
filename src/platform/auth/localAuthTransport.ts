@@ -2,12 +2,13 @@ import { createClient, processLock } from '@supabase/supabase-js';
 import * as SecureStore from 'expo-secure-store';
 import { boundSessionStorage, localBindingKey as bindingKey } from './boundSessionStorage';
 import { foregroundRefresh } from './foregroundRefresh';
+import { localNativeBrokerFetch } from './localNativeBrokerFetch';
 
 // Dedicated synthetic development namespace; never the production binding.
 const options = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
-export function createLocalAuthTransport(url: string, key: string) {
-  const client = createClient(url, key, { auth: {
-    storageKey: 'tnyx.local-b2.session', persistSession: true,
+export function createLocalAuthTransport(url: string, key: string, nativeBroker = false) {
+  const client = createClient(url, key, { ...(nativeBroker && { global: { fetch: localNativeBrokerFetch(url) } }), auth: {
+    storageKey: nativeBroker ? 'tnyx.local-native-b2.session' : 'tnyx.local-b2.session', persistSession: true,
     detectSessionInUrl: false, autoRefreshToken: false, lock: processLock,
     storage: boundSessionStorage({
       getItem: name => SecureStore.getItemAsync(name, options),
@@ -77,6 +78,15 @@ export function createLocalAuthTransport(url: string, key: string) {
       if (data.user.id !== bound) {
         await client.auth.signOut({ scope: 'local' });
         return;
+      }
+      if (nativeBroker) {
+        const { data: session, error: sessionError } = await client.auth.getSession();
+        if (sessionError || !session.session) return;
+        const current = await fetch(`${url}/functions/v1/b2-auth/native/session`, {
+          method: 'POST', headers: { apikey: key, Authorization: `Bearer ${session.session.access_token}` },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!current.ok || (await current.json()).userId !== bound) return;
       }
       await refresh.start(generation);
       // Development-only outcome, never storage contents, tokens or identity.

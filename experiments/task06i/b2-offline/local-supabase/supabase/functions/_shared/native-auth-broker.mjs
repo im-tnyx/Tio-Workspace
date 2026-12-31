@@ -25,7 +25,7 @@ export function createLocalNativeAuthBroker({
     return response.status === 204 ? null : response.json();
   }
 
-  async function currentPasswordSession(token) {
+  async function currentSession(token, method = 'password') {
     if (typeof token !== 'string' || token.length > 8192 || !jwt.test(token)) throw denied();
 
     // The pinned provider validates this exact bearer and loads its live session.
@@ -45,9 +45,17 @@ export function createLocalNativeAuthBroker({
         claims.sub !== user.id ||
         !uuid.test(claims.session_id ?? '') || !Number.isSafeInteger(claims.exp) ||
         claims.exp <= Date.now() / 1000 || !Array.isArray(claims.amr) ||
-        claims.amr.length !== 1 || claims.amr[0]?.method !== 'password') throw denied();
-    return { userId: user.id, sessionId: claims.session_id };
+        claims.amr.length !== 1 || claims.amr[0]?.method !== method) throw denied();
+    return { userId: user.id, sessionId: claims.session_id, email: user.email, expiresAt: claims.exp };
   }
+
+  const admittedIdentity = ({ userId, sessionId }) => ({ userId, sessionId });
+  const sessionTokens = (tokens, identity) => ({
+    userId: identity.userId, access_token: tokens.access_token, refresh_token: tokens.refresh_token,
+    token_type: 'bearer', expires_at: identity.expiresAt,
+    expires_in: Math.max(0, identity.expiresAt - Math.floor(Date.now() / 1000)),
+    user: tokens.user,
+  });
 
   return {
     async signIn({ email, password }) {
@@ -57,13 +65,11 @@ export function createLocalNativeAuthBroker({
       });
       const accessToken = tokens?.access_token;
       try {
-        const identity = await currentPasswordSession(accessToken);
+        const identity = await currentSession(accessToken);
         if (typeof tokens.refresh_token !== 'string' || !tokens.refresh_token ||
             tokens.user?.id !== identity.userId ||
-            await admissions.admitApplicationSession(identity) !== true) throw denied();
-        return {
-          userId: identity.userId, access_token: accessToken, refresh_token: tokens.refresh_token,
-        };
+            await admissions.admitApplicationSession(admittedIdentity(identity)) !== true) throw denied();
+        return sessionTokens(tokens, identity);
       } catch {
         // Withhold tokens on an ambiguous admission. A provider session can
         // remain live if compensating logout also fails.
@@ -74,9 +80,23 @@ export function createLocalNativeAuthBroker({
       }
     },
     async authorize(token) {
-      const identity = await currentPasswordSession(token);
-      if (await admissions.hasApplicationSession(identity) !== true) throw denied();
+      const identity = await currentSession(token);
+      if (await admissions.hasApplicationSession(admittedIdentity(identity)) !== true) throw denied();
       return { userId: identity.userId };
     },
+    async refresh({ refresh_token: refreshToken }) {
+      if (typeof refreshToken !== 'string' || !refreshToken || refreshToken.length > 1024) throw denied();
+      const tokens = await request('/token?grant_type=refresh_token', {
+        method: 'POST', input: { refresh_token: refreshToken },
+      });
+      const identity = await currentSession(tokens?.access_token);
+      // Native rotation returns the existing session ID. No insertion is made
+      // here, including when the provider accepted a direct or OTP refresh.
+      if (tokens.user?.id !== identity.userId || typeof tokens.refresh_token !== 'string' ||
+          !tokens.refresh_token || await admissions.hasApplicationSession(admittedIdentity(identity)) !== true)
+        throw denied();
+      return sessionTokens(tokens, identity);
+    },
+    currentOtpSession(token) { return currentSession(token, 'otp'); },
   };
 }

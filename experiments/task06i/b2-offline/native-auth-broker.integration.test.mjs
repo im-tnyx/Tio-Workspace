@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createPsqlTransport } from './postgres-store.mjs';
 
 const origin = 'http://127.0.0.1:55821';
@@ -42,8 +43,12 @@ test('disposable provider sessions require separate broker admission', {
 
   const direct = await request('/auth/v1/token?grant_type=password', { body: { email, password } });
   assert.equal(direct.status, 200, 'direct provider password sign-in');
-  const directToken = (await direct.json()).access_token;
+  const directSession = await direct.json();
+  const directToken = directSession.access_token;
   assert.equal((await session(directToken)).status, 401, 'unadmitted provider session');
+  assert.equal((await request('/functions/v1/b2-auth/native/refresh', {
+    body: { refresh_token: directSession.refresh_token },
+  })).status, 401, 'provider refresh cannot create admission');
 
   const signIn = await request('/functions/v1/b2-auth/native/sign-in', { body: { email, password } });
   assert.equal(signIn.status, 200, 'broker password sign-in');
@@ -69,4 +74,199 @@ test('disposable provider sessions require separate broker admission', {
   t.diagnostic(JSON.stringify({ directPassword: direct.status, brokerPassword: signIn.status,
     withoutAdmission: 401, withAdmission: 200, afterProviderRevocation: 401,
     privateRpc: privateRead.status, ...facts }));
+});
+
+test('native provider OTP sessions and their refresh cannot create broker admission', {
+  skip: configured ? false : 'LOCAL_NATIVE_BROKER_NOT_EXECUTED',
+}, async t => {
+  const email = `native-otp-${randomUUID()}@example.invalid`;
+  const anon = process.env.B2_LOCAL_ANON_KEY;
+  const send = (path, body, bearer = anon) => fetch(`${origin}${path}`, {
+    method: 'POST', redirect: 'error', headers: {
+      apikey: anon, Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json',
+    }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+  });
+  assert.equal((await send('/functions/v1/b2-auth/signup/request', { email })).status, 200);
+  const code = await localOtp(email, 'Confirm your email address');
+  const otp = await send('/auth/v1/verify', { email, token: code, type: 'signup' });
+  assert.equal(otp.status, 200, 'native provider OTP session exists');
+  const tokens = await otp.json();
+  const direct = await send('/functions/v1/b2-auth/native/session', {}, tokens.access_token);
+  assert.equal(direct.status, 401);
+  const refreshed = await send('/functions/v1/b2-auth/native/refresh', { refresh_token: tokens.refresh_token });
+  assert.equal(refreshed.status, 401);
+  assert.equal((await send('/auth/v1/logout?scope=local', {}, tokens.access_token)).status, 204);
+  t.diagnostic(JSON.stringify({ nativeOtpIssued: 200, nativeOtpAdmission: 401, nativeOtpRefreshAdmission: 401 }));
+});
+
+test('private workflow limits and quarantine survive independent database calls', {
+  skip: configured ? false : 'LOCAL_NATIVE_BROKER_NOT_EXECUTED',
+}, async t => {
+  const db = createPsqlTransport({
+    command: process.env.B2_PSQL_COMMAND, args: JSON.parse(process.env.B2_PSQL_ARGS_JSON),
+  });
+  const database = await db.one('SELECT system_identifier::text AS id FROM pg_control_system()', 'postgres');
+  assert.equal(database.id, process.env.B2_EXPECTED_SYSTEM_IDENTIFIER);
+  const email = `limits-${randomUUID()}@example.invalid`;
+  const other = `limits-${randomUUID()}@example.invalid`;
+  const first = await db.one(`SELECT private_auth.reserve_local_native_otp('${email}', 'signup') AS id`, 'postgres');
+  assert.match(first.id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(await db.one(`SELECT private_auth.move_local_native_workflow('${first.id}', 'sending', 'waiting') AS ok`,
+    'postgres'), { ok: true });
+  assert.deepEqual(await db.one(`SELECT private_auth.reserve_local_native_otp('${email}', 'recovery') AS id`, 'postgres'),
+    { id: null }, '60 second limit spans both broker purposes');
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assert.deepEqual(await db.one(`SELECT private_auth.start_local_native_verification('${email}', 'signup') AS id`,
+      'postgres'), { id: first.id });
+    assert.deepEqual(await db.one(`SELECT private_auth.move_local_native_workflow('${first.id}', 'verifying', 'wrong_code') AS ok`,
+      'postgres'), { ok: true });
+  }
+  assert.deepEqual(await db.one(`SELECT private_auth.start_local_native_verification('${email}', 'signup') AS id`,
+    'postgres'), { id: null });
+  const cooldown = await db.one(`SELECT attempts, cooldown_until > now() + interval '14 minutes'
+    AND cooldown_until <= now() + interval '15 minutes' AS cooldown FROM private_auth.local_native_workflows
+    WHERE email = '${email}'`, 'postgres');
+  assert.deepEqual(cooldown, { attempts: 5, cooldown: true });
+  await db.exec(`UPDATE private_auth.local_native_workflows
+    SET cooldown_until = NULL, sends = ARRAY(SELECT now() - n * interval '2 minutes' FROM generate_series(1,5) AS n)
+    WHERE id = '${first.id}';`);
+  assert.deepEqual(await db.one(`SELECT private_auth.reserve_local_native_otp('${email}', 'recovery') AS id`, 'postgres'),
+    { id: null }, 'rolling per-email ceiling');
+  const user = randomUUID();
+  const a = randomUUID();
+  const b = randomUUID();
+  const handleA = 'a'.repeat(64);
+  const handleB = 'b'.repeat(64);
+  // Synthetic application-only fixtures, without any provider identity mutation.
+  await db.exec(`UPDATE private_auth.local_native_workflows SET
+    purpose = 'recovery', state = 'verified', expires_at = now() + interval '3 minutes',
+    user_id = '${user}', session_id = '${a}', handle_digest = '${handleA}', sealed = '{"fixture":true}'
+    WHERE id = '${first.id}';
+    INSERT INTO private_auth.local_native_workflows
+        (email, purpose, state, expires_at, user_id, session_id, handle_digest, sealed)
+    VALUES ('${other}', 'signup', 'verified', now() + interval '3 minutes',
+        '${user}', '${b}', '${handleB}', '{"fixture":true}');`);
+  assert.deepEqual(await db.one(`SELECT private_auth.claim_local_native_workflow(
+    '${email}', 'recovery', '${handleA}') IS NOT NULL AS claimed`, 'postgres'), { claimed: true });
+  assert.deepEqual(await db.one(`SELECT private_auth.claim_local_native_workflow(
+    '${other}', 'signup', '${handleB}') IS NULL AS denied`, 'postgres'), { denied: true });
+  await db.exec(`SELECT private_auth.move_local_native_workflow('${first.id}', 'committing', 'quarantined');
+    UPDATE private_auth.local_native_workflows SET expires_at = now() - interval '1 second'
+    WHERE email = '${other}';`);
+  assert.deepEqual(await db.one('SELECT private_auth.clear_expired_local_native_workflows() AS cleared', 'postgres'),
+    { cleared: 1 });
+  assert.deepEqual(await db.one(`SELECT state, (handle_digest IS NULL AND sealed IS NULL) AS erased
+    FROM private_auth.local_native_workflows WHERE email = '${other}'`, 'postgres'), { state: 'closed', erased: true });
+  assert.deepEqual(await db.one(`SELECT state FROM private_auth.local_native_workflows WHERE id = '${first.id}'`,
+    'postgres'), { state: 'quarantined' });
+  t.diagnostic(JSON.stringify({ brokerSendIntervalSeconds: 60, brokerSendsPerEmailHour: 5,
+    brokerAttempts: 5, brokerCooldownMinutes: 15, sameUuidConcurrentDenied: true, expiredSecretsCleared: true }));
+});
+
+async function localOtp(email, subject) {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const list = await fetch('http://127.0.0.1:55824/api/v1/messages', { redirect: 'error' });
+    assert.equal(list.status, 200);
+    const match = (await list.json()).messages?.find(message =>
+      message.Subject === subject && message.To?.some(to => to.Address === email));
+    if (match) {
+      const raw = await fetch(`http://127.0.0.1:55824/api/v1/message/${encodeURIComponent(match.ID)}`, {
+        redirect: 'error',
+      });
+      assert.equal(raw.status, 200);
+      const body = await raw.json();
+      const code = /Tio local verification code: (\d{6})\b/.exec(body.Text || body.HTML)?.[1];
+      if (!code) throw new Error('local OTP template did not render a six-digit code');
+      return code;
+    }
+    await delay(250);
+  }
+  throw new Error('synthetic OTP email not received');
+}
+
+test('native enrollment and recovery retain UUID and require explicit password admission', {
+  skip: configured ? false : 'LOCAL_NATIVE_BROKER_NOT_EXECUTED', timeout: 125000,
+}, async t => {
+  const anon = process.env.B2_LOCAL_ANON_KEY;
+  const email = `lifecycle-${randomUUID()}@example.invalid`;
+  const password = ` Local-${randomUUID()} `;
+  const replacement = ` Changed-${randomUUID()} `;
+  const post = (path, body, token = anon) => fetch(`${origin}${path}`, {
+    method: 'POST', redirect: 'error', headers: {
+      apikey: anon, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
+    }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
+  });
+  const edge = (path, body = {}, token) => post(`/functions/v1/b2-auth${path}`, body, token);
+  const db = createPsqlTransport({
+    command: process.env.B2_PSQL_COMMAND, args: JSON.parse(process.env.B2_PSQL_ARGS_JSON),
+  });
+  const database = await db.one('SELECT system_identifier::text AS id FROM pg_control_system()', 'postgres');
+  assert.equal(database.id, process.env.B2_EXPECTED_SYSTEM_IDENTIFIER);
+  const request = await edge('/signup/request', { email });
+  assert.equal(request.status, 200);
+  const code = await localOtp(email, 'Confirm your email address');
+  const wrongPurpose = await edge('/recovery/verify', { email, code });
+  assert.equal(wrongPurpose.status, 401);
+  const verification = await edge('/signup/verify', { email, code });
+  assert.equal(verification.status, 200, 'native signup verification');
+  const verified = await verification.json();
+  assert.deepEqual(Object.keys(verified), ['grantId']);
+  const before = await db.one(`SELECT user_id::text, state,
+    sealed IS NOT NULL AS sealed, handle_digest IS NOT NULL AS digest
+    FROM private_auth.local_native_workflows WHERE email = '${email}'`, 'postgres');
+  assert.match(before.user_id, /^[a-f0-9-]{36}$/);
+  assert.deepEqual({ ...before, user_id: undefined }, {
+    user_id: undefined, state: 'verified', sealed: true, digest: true,
+  });
+  const wrongWorkflow = await edge('/recovery/reset', { email, grantId: verified.grantId, password });
+  assert.equal(wrongWorkflow.status, 401);
+  assert.equal((await edge('/signup/enroll', { email, grantId: verified.grantId, password: 'short' })).status, 401);
+  const attempts = await Promise.all([1, 2].map(() =>
+    edge('/signup/enroll', { email, grantId: verified.grantId, password })));
+  assert.deepEqual(attempts.map(response => response.status).sort(), [200, 401]);
+  const enrolled = await attempts.find(response => response.ok).json();
+  assert.deepEqual(enrolled, { completed: true, userId: before.user_id });
+  const userId = enrolled.userId;
+  const sessionReadback = () => db.one(`SELECT
+    (SELECT count(*)::int FROM auth.sessions WHERE user_id = '${userId}') AS sessions,
+    (SELECT count(*)::int FROM private_auth.local_native_admissions WHERE user_id = '${userId}') AS admissions,
+    (SELECT sealed IS NULL AND handle_digest IS NULL
+        FROM private_auth.local_native_workflows WHERE email = '${email}') AS cleared`, 'postgres');
+  assert.deepEqual(await sessionReadback(), { sessions: 0, admissions: 0, cleared: true });
+  const signedIn = await edge('/native/sign-in', { email, password });
+  assert.equal(signedIn.status, 200);
+  const old = await signedIn.json();
+  assert.equal(old.userId, userId);
+  const refreshedResponse = await edge('/native/refresh', { refresh_token: old.refresh_token });
+  assert.equal(refreshedResponse.status, 200);
+  const refreshed = await refreshedResponse.json();
+  const sid = jwt => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url')).session_id;
+  assert.equal(sid(refreshed.access_token), sid(old.access_token));
+  assert.equal((await edge('/native/session', {}, refreshed.access_token)).status, 200);
+  assert.equal((await sessionReadback()).admissions, 1);
+
+  // The same email has a shared send interval for both purposes.
+  await delay(61_000);
+  assert.equal((await edge('/recovery/request', { email })).status, 200);
+  const recoveryCode = await localOtp(email, 'Reset your password');
+  const recoveryVerify = await edge('/recovery/verify', { email, code: recoveryCode });
+  assert.equal(recoveryVerify.status, 200, 'native recovery verification');
+  const recovery = await recoveryVerify.json();
+  assert.deepEqual(Object.keys(recovery), ['grantId']);
+  assert.equal((await edge('/signup/enroll', { email, grantId: recovery.grantId, password: replacement })).status, 401);
+  const reset = await edge('/recovery/reset', { email, grantId: recovery.grantId, password: replacement });
+  assert.equal(reset.status, 200);
+  assert.deepEqual(await reset.json(), { completed: true, userId });
+  assert.deepEqual(await sessionReadback(), { sessions: 0, admissions: 0, cleared: true });
+  const replay = await edge('/recovery/reset', { email, grantId: recovery.grantId, password: replacement });
+  assert.equal(replay.status, 401);
+  assert.equal((await edge('/native/session', {}, refreshed.access_token)).status, 401);
+  assert.equal((await edge('/native/refresh', { refresh_token: refreshed.refresh_token })).status, 401);
+  assert.equal((await edge('/native/sign-in', { email, password })).status, 401);
+  const replacementSignIn = await edge('/native/sign-in', { email, password: replacement });
+  assert.equal(replacementSignIn.status, 200);
+  assert.equal((await replacementSignIn.json()).userId, userId);
+  t.diagnostic(JSON.stringify({ nativeEnrollment: 200, nativeRecovery: 200, sameUuid: true, replay: 401,
+    afterResetOldBearer: 401, afterResetOldRefresh: 401, afterResetOldPassword: 401,
+    afterResetSessions: 0, afterResetAdmissions: 0, refreshedSameSession: true, sealedStateCleared: true }));
 });

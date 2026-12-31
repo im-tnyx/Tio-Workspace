@@ -23,3 +23,23 @@ These checks cover the local source, state transitions and stubbed provider cont
 - The development app accepts only the loopback API and a local public anon key in explicit local development mode. Run device tests with the approved local bridge. Regular release builds retain the preview.
 
 Use the [B2 review record](../../../../.ai/tasks/auth/local-20261204-task06i-b2-offline-auth.md) for the scope and tested results. Hosted integration, database deployment, real email and release activation require their own approvals.
+
+## Native broker lifecycle test
+
+For the disposable native broker run, apply [the broker fixture](../native-broker.local-fixture.sql) after the base prototype schema and before starting dependent services. Keep the original approved image pins and the same isolated network. Add these settings to the existing synthetic environment.
+
+~~~text
+B2_LOCAL_NATIVE_BROKER_MODE=1
+B2_LOCAL_DISABLE_SIGNUP=false
+B2_LOCAL_OTP_TEMPLATE=http://functions:9000/b2-auth/native/otp-template
+~~~
+
+Set the server environment variable B2_LOCAL_NATIVE_SEAL_KEY to a fresh cryptographically random 32-byte value encoded as 64 lowercase hex characters. The native broker uses the private Auth service for credential mutations and synthetic Mailpit delivery. The local app selects this broker with EXPO_PUBLIC_AUTH_MODE=local-native-b2 and the existing loopback URL and public anon key. Device-store acceptance is separate.
+
+Use the current B2 opt-in database and provider settings, then run the targeted suite. Its independent readback expects two additional private tables.
+
+~~~powershell
+node --test experiments/task06i/b2-offline/native-auth-broker.integration.test.mjs
+~~~
+
+Credential workflows keep only a short-lived sealed access token. Completion removes the ciphertext and revokes its provider session. The private expiry sweep can be called independently and also runs on broker send reservation. Scheduling an idle sweep and operator reconciliation of quarantined workflows remain acceptance work.
