@@ -16,6 +16,7 @@ These checks cover the local source, state transitions and stubbed provider cont
 
 ## Approved local integration boundary
 
+- On Windows resolve the supported CLI dynamically: `$docker = (Get-Command docker.exe -CommandType Application).Source`. Verify `& $docker --context desktop-linux version` and `& $docker --context desktop-linux compose version` before using the preserved stack. Do not use the internal docker-desktop WSL CLI.
 - Use a dedicated disposable project and the official base matching the overlay. Supply pinned images, unique resource names and synthetic credentials through the local environment. Keep effective configuration and secret values out of repo files and logs.
 - Check the effective Compose configuration and actual bindings. Publish only the gateway and Mailpit UI on IPv4 loopback. Keep PostgreSQL unpublished and internal services on the isolated project network.
 - Initialize the database and required private schema before dependent REST services. Apply schema.prototype.sql only to the verified disposable B2 database with its appropriate provider initialization. Reuse an existing initialized test database only after verifying its identity and schema.
@@ -43,3 +44,9 @@ node --test experiments/task06i/b2-offline/native-auth-broker.integration.test.m
 ~~~
 
 Credential workflows keep only a short-lived sealed access token. Completion removes the ciphertext and revokes its provider session. The fixture installs a local pg_cron job that clears up to 100 expired verified workflows each minute. It clears sealed credentials and handle digests. Provider logout is separate. Complete exclusive Compose disposal to remove the scheduled job and all synthetic provider state. Resume an abandoned confirmed signup via the existing recovery flow with a fresh provider verification. Operator reconciliation of quarantined workflows remains acceptance work.
+
+## Profile eligibility fixture
+
+For the local profile experiment only, also apply `native-profile.local-fixture.sql` after the native broker fixture and before REST startup. Run `node --test experiments/task06i/b2-offline/native-profile.test.mjs experiments/task06i/b2-offline/native-profile.integration.test.mjs` with the existing opt-in provider and database identity settings. A skip is not provider evidence. Never apply this fixture to hosted or production databases.
+
+The setup API returns the first missing cloud field and keeps mobile optional. Each save and completion has a caller-generated operation UUID. If a response is uncertain, use the operation readback endpoint with that UUID before retrying. The record is scoped to the authenticated provider UUID; each request also requires a currently validated and privately admitted provider session. The protected fixture checks server eligibility only. It does not open Home or establish device key or encrypted-store readiness. The local fixture's sex values and mobile format are provisional; they are not production policy.

@@ -5,6 +5,7 @@ import { LocalSupabaseRpcStore } from '../_shared/supabase-rpc-store.mjs';
 import { createEdgeHttpHandler, createNativeBrokerHttpHandler } from '../_shared/edge-http.mjs';
 import { createLocalNativeAuthBroker } from '../_shared/native-auth-broker.mjs';
 import { createNativeCredentialWorkflows } from '../_shared/native-credential-workflows.mjs';
+import { createNativeProfile } from '../_shared/native-profile.mjs';
 
 const url = Deno.env.get('SUPABASE_URL');
 const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -26,7 +27,8 @@ if (Deno.env.get('B2_LOCAL_NATIVE_BROKER_MODE') === '1') {
     providerOrigin: 'http://auth:9999', anonKey, broker, store,
     sealKey: Deno.env.get('B2_LOCAL_NATIVE_SEAL_KEY'),
   });
-  Deno.serve(createNativeBrokerHttpHandler(broker, workflows));
+  const profile = createNativeProfile({ broker, store });
+  Deno.serve(createNativeBrokerHttpHandler(broker, workflows, profile));
 } else {
   const admin = new LocalSupabaseAuthAdmin(dependencies);
   // Synthetic email transport: no external request and no OTP logging.

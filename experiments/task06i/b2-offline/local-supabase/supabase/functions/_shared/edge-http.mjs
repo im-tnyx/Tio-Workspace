@@ -58,7 +58,7 @@ const nativeWorkflows = Object.freeze({
   '/recovery/reset': ['complete', 'recovery'],
 });
 
-export function createNativeBrokerHttpHandler(broker, workflows) {
+export function createNativeBrokerHttpHandler(broker, workflows, profile) {
   return async request => {
     const route = new URL(request.url).pathname.replace(/^.*\/b2-auth/, '');
     if (workflows && request.method === 'GET' && route === '/native/otp-template') {
@@ -68,6 +68,17 @@ export function createNativeBrokerHttpHandler(broker, workflows) {
     }
     if (request.method !== 'POST') return json(404, { error: 'request_rejected' });
     try {
+      const profileRoutes = { '/native/profile': 'read', '/native/profile/save': 'save',
+        '/native/profile/complete': 'complete', '/native/profile/operation': 'operation',
+        '/native/protected-fixture': 'protectedResource' };
+      if (profile && Object.hasOwn(profileRoutes, route)) {
+        const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+        const method = profileRoutes[route];
+        if (method === 'read' || method === 'protectedResource') return json(200, await profile[method](token));
+        if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+          return json(400, { error: 'request_rejected' });
+        return json(200, await profile[method](token, await readSmallJson(request)));
+      }
       if (route === '/native/session' || route === '/native/logout') {
         const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
         if (route === '/native/logout') {
@@ -88,7 +99,8 @@ export function createNativeBrokerHttpHandler(broker, workflows) {
       }
       return json(404, { error: 'request_rejected' });
     } catch (error) {
-      const unavailable = route === '/native/logout' && error?.message !== 'application_authorization_denied';
+      const unavailable = (route === '/native/logout' && error?.message !== 'application_authorization_denied') ||
+        error?.message === 'rpc_outcome_indeterminate';
       return json(unavailable ? 503 : 401, { error: 'request_rejected' });
     }
   };

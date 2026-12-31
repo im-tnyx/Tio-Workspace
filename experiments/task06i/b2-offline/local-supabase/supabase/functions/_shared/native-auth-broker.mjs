@@ -52,6 +52,11 @@ export function createLocalNativeAuthBroker({
   }
 
   const admittedIdentity = ({ userId, sessionId }) => ({ userId, sessionId });
+  async function admittedSession(token) {
+    const identity = await currentSession(token);
+    if (await admissions.hasApplicationSession(admittedIdentity(identity)) !== true) throw denied();
+    return identity;
+  }
   const sessionTokens = (tokens, identity) => ({
     userId: identity.userId, access_token: tokens.access_token, refresh_token: tokens.refresh_token,
     token_type: 'bearer', expires_at: identity.expiresAt,
@@ -81,9 +86,9 @@ export function createLocalNativeAuthBroker({
         throw denied();
       }
     },
+    admittedSession,
     async authorize(token) {
-      const identity = await currentSession(token);
-      if (await admissions.hasApplicationSession(admittedIdentity(identity)) !== true) throw denied();
+      const identity = await admittedSession(token);
       return { userId: identity.userId };
     },
     async signOut(token) {
