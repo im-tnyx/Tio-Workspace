@@ -130,23 +130,37 @@ test('local Supabase Auth, Edge and private RPC integration',
         email: address, grantId: recovery.body.grantId, password: replacementPassword,
       });
       assert.equal(reset.status, 200);
-      assert.equal(reset.body.userId, userId);
-      assert.equal(reset.body.access_token, undefined);
-      assert.equal(reset.body.refresh_token, undefined);
-      assert.notEqual((await signIn(address, initialPassword)).status, 200);
+      assert.deepEqual(reset.body, { completed: true, userId });
+      const remaining = await db.one(`SELECT count(*)::int AS sessions FROM auth.sessions
+        WHERE user_id = ${quote(userId)}::uuid`, 'postgres');
+      assert.equal(remaining.sessions, 0, 'reset must clear prior sessions before explicit sign-in');
+      assert.equal((await edge('/recovery/reset', {
+        email: address, grantId: recovery.body.grantId, password: replacementPassword,
+      })).status, 400);
+      const oldPassword = await signIn(address, initialPassword);
+      assert.equal(oldPassword.status, 400);
+      assert.equal(oldPassword.body?.error_code, 'invalid_credentials');
       const secondSignIn = await signIn(address, replacementPassword);
       assert.equal(secondSignIn.status, 200);
       assert.equal(secondSignIn.body.user.id, userId);
 
+      const oldToken = firstSignIn.body.access_token;
+      const { exp, iat, sub } = JSON.parse(Buffer.from(oldToken.split('.')[1], 'base64url').toString());
+      assert.equal(sub, userId);
+      assert.ok(exp > iat && exp - iat <= 300, 'provider must issue short-lived access tokens');
+      const authUser = token => fetch(`${origin}/auth/v1/user`, { headers: {
+        apikey: settings.anonKey, Authorization: `Bearer ${token}`,
+      } });
+      assert.equal((await authUser(secondSignIn.body.access_token)).status, 200);
+      const oldAccess = await authUser(oldToken);
+      assert.equal(oldAccess.status, 403);
+      assert.equal((await oldAccess.json()).error_code, 'session_not_found');
+      assert.ok(exp > Date.now() / 1000, 'old access token must still be unexpired at observation');
       const oldRefresh = await api('/auth/v1/token?grant_type=refresh_token',
         { refresh_token: firstSignIn.body.refresh_token });
-      const oldAccess = await fetch(`${origin}/auth/v1/user`, { headers: {
-        apikey: settings.anonKey, Authorization: `Bearer ${firstSignIn.body.access_token}`,
-      } });
-      t.diagnostic(JSON.stringify({ oldRefreshStatus: oldRefresh.status,
-        oldAccessStatus: oldAccess.status, recoveryCreatedSession: false }));
-      assert.notEqual(oldRefresh.status, 200, 'recovery must revoke prior refresh tokens');
-      // Access JWT validity is measured separately; expiry is not immediate revocation.
+      assert.equal(oldRefresh.status, 400);
+      assert.ok(['refresh_token_not_found', 'session_not_found'].includes(oldRefresh.body?.error_code),
+        'refresh denial must identify the revoked token or session');
     });
 
     await t.test('native direct signup and password mutation cannot bypass OTP policy', async () => {

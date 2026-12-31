@@ -63,21 +63,29 @@ test('Admin operations use server key, bind identity and never retry ambiguous m
   assert.equal(ambiguousCalls, 1);
 });
 
-test('Admin refuses password mutation when provider email has drifted from the OTP identity', async () => {
+test('Admin rejects mismatched UUID, email and lifecycle before password dispatch', async () => {
   for (const provisional of [true, false]) {
     const id = randomUUID();
-    let putCount = 0;
-    const admin = new LocalSupabaseAuthAdmin({ url: origin, serviceKey: key,
-      fetchImpl: async (_url, options) => {
-        if (options.method === 'PUT') putCount++;
-        return Response.json({ id, email: 'different@example.invalid',
-          app_metadata: { b2_provisional: provisional } });
-      } });
-    const input = { userId: id, email: 'verified@example.invalid',
-      password: 'synthetic-local-password-123', operationId: randomUUID() };
-    await assert.rejects(provisional ? admin.enrollPassword(input) : admin.resetPassword(input),
-      /admin_identity_mismatch/);
-    assert.equal(putCount, 0);
+    const email = 'verified@example.invalid';
+    const bound = { id, email, app_metadata: { b2_provisional: provisional } };
+    for (const [user, rejection] of [
+      [{ ...bound, id: randomUUID() }, /admin_identity_mismatch/],
+      [{ ...bound, email: 'different@example.invalid' }, /admin_identity_mismatch/],
+      [{ ...bound, app_metadata: { b2_provisional: !provisional } }, /admin_lifecycle_mismatch/],
+      [{ id, email }, /admin_lifecycle_mismatch/],
+      [{ ...bound, app_metadata: { b2_provisional: String(provisional) } }, /admin_lifecycle_mismatch/],
+    ]) {
+      const methods = [];
+      const admin = new LocalSupabaseAuthAdmin({ url: origin, serviceKey: key,
+        fetchImpl: async (_url, options) => {
+          methods.push(options.method);
+          return Response.json(user);
+        } });
+      const input = { userId: id, email, password: 'synthetic-local-password-123',
+        operationId: randomUUID() };
+      await assert.rejects(provisional ? admin.enrollPassword(input) : admin.resetPassword(input), rejection);
+      assert.deepEqual(methods, ['GET']);
+    }
   }
 });
 
