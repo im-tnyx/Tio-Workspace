@@ -39,7 +39,7 @@ test('disposable provider enforces private profile ownership and eligibility', {
     assert.equal(signed.status, 200);
     const session = await signed.json();
     assert.equal(session.userId, id);
-    return { id, token: session.access_token, directToken };
+    return { id, token: session.access_token, directToken, email, password };
   }
   const a = await account();
   const b = await account();
@@ -79,6 +79,15 @@ test('disposable provider enforces private profile ownership and eligibility', {
     has_table_privilege('authenticated', 'private_auth.local_native_profile_operations', 'SELECT') AS operation_read,
     (SELECT relrowsecurity FROM pg_class WHERE oid = 'private_auth.local_native_profiles'::regclass) AS rls`, 'postgres');
   assert.deepEqual(facts, { client_read: false, operation_read: false, rls: true });
-  assert.equal((await edge('logout', a.token)).status, 204);
-  assert.equal((await edge('profile', a.token)).status, 401);
+  await db.exec(`UPDATE private_auth.local_native_authorization_revisions SET revision = revision + 1
+    WHERE user_id = '${a.id}'`);
+  assert.equal((await edge('profile', a.token)).status, 401, 'revision invalidates existing admission');
+  assert.equal((await edge('profile', b.token)).status, 200, 'revision is account scoped');
+  const newSession = await edge('sign-in', anon, { email: a.email, password: a.password });
+  assert.equal(newSession.status, 200);
+  const renewed = await newSession.json();
+  assert.equal(renewed.userId, a.id);
+  assert.equal((await edge('protected-fixture', renewed.access_token)).status, 200);
+  assert.equal((await edge('logout', renewed.access_token)).status, 204);
+  assert.equal((await edge('profile', renewed.access_token)).status, 401);
 });

@@ -1,6 +1,40 @@
 -- Disposable local fixture only; apply after native-broker.local-fixture.sql.
 \set ON_ERROR_STOP on
 BEGIN;
+CREATE TABLE private_auth.local_native_authorization_revisions (
+  user_id uuid PRIMARY KEY,
+  revision bigint NOT NULL DEFAULT 0 CHECK (revision >= 0)
+);
+ALTER TABLE private_auth.local_native_authorization_revisions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON private_auth.local_native_authorization_revisions FROM PUBLIC, anon, authenticated, service_role;
+ALTER TABLE private_auth.local_native_admissions ADD COLUMN authorization_revision bigint NOT NULL DEFAULT 0;
+
+-- Admissions capture the current account revision. Revision changes invalidate
+-- older admissions without granting clients a way to change that revision.
+CREATE OR REPLACE FUNCTION private_auth.admit_local_native_session(p_user_id uuid, p_session_id uuid)
+RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE current_revision bigint;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('b2-native-recovery:' || p_user_id::text, 0));
+  IF EXISTS (SELECT 1 FROM private_auth.local_native_workflows WHERE user_id = p_user_id
+      AND purpose = 'recovery' AND state IN ('committing', 'quarantined')) THEN RETURN false; END IF;
+  INSERT INTO private_auth.local_native_authorization_revisions (user_id) VALUES (p_user_id) ON CONFLICT DO NOTHING;
+  SELECT revision INTO STRICT current_revision FROM private_auth.local_native_authorization_revisions
+    WHERE user_id = p_user_id FOR SHARE;
+  INSERT INTO private_auth.local_native_admissions (session_id, user_id, authorization_revision)
+    VALUES (p_session_id, p_user_id, current_revision) ON CONFLICT (session_id) DO NOTHING;
+  RETURN FOUND;
+END
+$$;
+CREATE OR REPLACE FUNCTION private_auth.has_local_native_session(p_user_id uuid, p_session_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT EXISTS (SELECT 1 FROM private_auth.local_native_admissions AS admission
+    JOIN private_auth.local_native_authorization_revisions AS revision ON revision.user_id = admission.user_id
+    WHERE admission.session_id = p_session_id AND admission.user_id = p_user_id
+      AND admission.authorization_revision = revision.revision)
+    AND NOT EXISTS (SELECT 1 FROM private_auth.local_native_workflows WHERE user_id = p_user_id
+      AND purpose = 'recovery' AND state IN ('committing', 'quarantined'));
+$$;
 CREATE TABLE private_auth.local_native_profiles (
   user_id uuid PRIMARY KEY,
   username text, mobile text, name text, dob date, sex text,
@@ -32,6 +66,9 @@ BEGIN
   -- Serialize logout/recovery admission removal with the application operation.
   PERFORM 1 FROM private_auth.local_native_admissions
     WHERE user_id = p_user_id AND session_id = p_session_id FOR SHARE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'request rejected'; END IF;
+  PERFORM 1 FROM private_auth.local_native_authorization_revisions
+    WHERE user_id = p_user_id FOR SHARE;
   IF NOT FOUND OR NOT private_auth.has_local_native_session(p_user_id, p_session_id) THEN
     RAISE EXCEPTION 'request rejected';
   END IF;
