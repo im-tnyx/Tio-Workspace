@@ -12,7 +12,7 @@ export function createLocalNativeAuthBroker({
       localSupabaseUrl(issuer, { allowDockerInternal }) !== issuer)
     throw new Error('local_broker_configuration_required');
 
-  async function request(path, { method = 'GET', token, input } = {}) {
+  async function request(path, { method = 'GET', token, input, noContent = false } = {}) {
     const response = await fetchImpl(`${origin}/auth/v1${path}`, {
       method,
       headers: { apikey: anonKey, ...(token && { Authorization: `Bearer ${token}` }),
@@ -21,6 +21,8 @@ export function createLocalNativeAuthBroker({
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
+    if (response.status >= 500 || (noContent && response.status !== 204))
+      throw new Error('provider_request_incomplete');
     if (!response.ok) throw denied();
     return response.status === 204 ? null : response.json();
   }
@@ -83,6 +85,18 @@ export function createLocalNativeAuthBroker({
       const identity = await currentSession(token);
       if (await admissions.hasApplicationSession(admittedIdentity(identity)) !== true) throw denied();
       return { userId: identity.userId };
+    },
+    async signOut(token) {
+      const identity = await currentSession(token);
+      // Delete before provider logout so a timeout cannot leave an admission
+      // usable. A retry may observe that the same row was already removed.
+      try {
+        const removed = await admissions.removeApplicationSession(admittedIdentity(identity));
+        if (removed !== true && removed !== false) throw new Error('admission_removal_unconfirmed');
+        await request('/logout?scope=local', { method: 'POST', token, noContent: true });
+      } catch {
+        throw new Error('logout_incomplete');
+      }
     },
     async refresh({ refresh_token: refreshToken }) {
       if (typeof refreshToken !== 'string' || !refreshToken || refreshToken.length > 1024) throw denied();

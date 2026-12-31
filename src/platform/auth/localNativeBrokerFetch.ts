@@ -7,6 +7,8 @@ export function localNativeBrokerFetch(origin: string, perform: typeof fetch = f
       return perform(`${origin}/functions/v1/b2-auth/native/sign-in`, init);
     if (input === `${tokenUrl}refresh_token`)
       return perform(`${origin}/functions/v1/b2-auth/native/refresh`, init);
+    if (input === `${origin}/auth/v1/logout?scope=local`)
+      return perform(`${origin}/functions/v1/b2-auth/native/logout`, init);
     return perform(input, init);
   };
 }

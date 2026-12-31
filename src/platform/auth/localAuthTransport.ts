@@ -37,7 +37,8 @@ export function createLocalAuthTransport(url: string, key: string, nativeBroker 
         try {
           // The binding adapter discards this session on read. Revoke it using
           // the just-issued token before the SDK loses access to that token.
-          const response = await fetch(`${url}/auth/v1/logout?scope=local`, {
+          const logout = nativeBroker ? '/functions/v1/b2-auth/native/logout' : '/auth/v1/logout?scope=local';
+          const response = await fetch(`${url}${logout}`, {
             method: 'POST', headers: { apikey: key,
               Authorization: `Bearer ${data.session.access_token}` },
             signal: AbortSignal.timeout(15000),

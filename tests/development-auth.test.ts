@@ -223,7 +223,7 @@ test('resend fences an older in-flight verification response', async () => {
   await assert.rejects(oldVerification);
   await assert.rejects(auth.complete(address, 'synthetic', 'signup'));
 });
-test('local native SDK routes only password and refresh grants through the broker', async () => {
+test('local native SDK routes password, refresh and local logout through the broker', async () => {
   const origin = 'http://127.0.0.1:55821';
   const calls: string[] = [];
   const perform: typeof fetch = async (input) => {
@@ -233,10 +233,12 @@ test('local native SDK routes only password and refresh grants through the broke
   const nativeFetch = localNativeBrokerFetch(origin, perform);
   await nativeFetch(`${origin}/auth/v1/token?grant_type=password`, { method: 'POST' });
   await nativeFetch(`${origin}/auth/v1/token?grant_type=refresh_token`, { method: 'POST' });
+  await nativeFetch(`${origin}/auth/v1/logout?scope=local`, { method: 'POST' });
   await nativeFetch(`${origin}/auth/v1/user`, { method: 'GET' });
   assert.deepEqual(calls, [
     `${origin}/functions/v1/b2-auth/native/sign-in`,
     `${origin}/functions/v1/b2-auth/native/refresh`,
+    `${origin}/functions/v1/b2-auth/native/logout`,
     `${origin}/auth/v1/user`,
   ]);
 });

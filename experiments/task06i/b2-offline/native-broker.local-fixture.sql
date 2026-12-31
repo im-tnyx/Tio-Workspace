@@ -3,6 +3,8 @@
 \set ON_ERROR_STOP on
 BEGIN;
 
+CREATE EXTENSION IF NOT EXISTS pg_cron;
+
 CREATE TABLE private_auth.local_native_admissions (
     session_id uuid PRIMARY KEY,
     user_id uuid NOT NULL,
@@ -23,11 +25,14 @@ CREATE TABLE private_auth.local_native_workflows (
     cooldown_until timestamptz,
     user_id uuid,
     session_id uuid,
+    signup_resume_user_id uuid,
     handle_digest text UNIQUE,
     sealed jsonb
 );
 ALTER TABLE private_auth.local_native_workflows ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON private_auth.local_native_workflows FROM PUBLIC, anon, authenticated, service_role;
+CREATE INDEX local_native_workflows_expiry
+    ON private_auth.local_native_workflows (expires_at, id) WHERE state = 'verified';
 
 CREATE FUNCTION private_auth.admit_local_native_session(p_user_id uuid, p_session_id uuid)
 RETURNS boolean LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$
@@ -54,12 +59,28 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     );
 $$;
 
+CREATE FUNCTION private_auth.remove_local_native_session(p_user_id uuid, p_session_id uuid)
+RETURNS boolean LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = '' AS $$
+    WITH removed AS (
+        DELETE FROM private_auth.local_native_admissions
+        WHERE user_id = p_user_id AND session_id = p_session_id
+        RETURNING session_id
+    )
+    SELECT EXISTS (SELECT 1 FROM removed);
+$$;
+
 CREATE FUNCTION private_auth.clear_expired_local_native_workflows()
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE removed integer;
 BEGIN
-    UPDATE private_auth.local_native_workflows SET state = 'closed', sealed = NULL, handle_digest = NULL
-    WHERE state = 'verified' AND expires_at <= clock_timestamp();
+    WITH expired AS (
+        SELECT id FROM private_auth.local_native_workflows
+        WHERE state = 'verified' AND expires_at <= statement_timestamp()
+        ORDER BY expires_at, id LIMIT 100 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE private_auth.local_native_workflows AS workflow
+    SET state = 'closed', sealed = NULL, handle_digest = NULL
+    FROM expired WHERE workflow.id = expired.id;
     GET DIAGNOSTICS removed = ROW_COUNT;
     RETURN removed;
 END
@@ -81,6 +102,7 @@ BEGIN
     SELECT * INTO STRICT workflow FROM private_auth.local_native_workflows WHERE email = p_email FOR UPDATE;
     IF workflow.state IN ('sending', 'verifying', 'committing', 'quarantined')
        OR (workflow.state = 'verified' AND workflow.expires_at > current_timepoint)
+       OR (p_purpose = 'signup' AND workflow.signup_resume_user_id IS NOT NULL)
        OR workflow.cooldown_until > current_timepoint THEN
         RETURN NULL;
     END IF;
@@ -119,6 +141,8 @@ BEGIN
                         CASE WHEN attempts >= 5 THEN 'closed' ELSE 'waiting' END ELSE p_to END,
             cooldown_until = CASE WHEN p_to = 'wrong_code' AND attempts >= 5
                              THEN clock_timestamp() + interval '15 minutes' ELSE cooldown_until END,
+            signup_resume_user_id = CASE WHEN p_from = 'committing' AND p_to = 'closed'
+                                    THEN NULL ELSE signup_resume_user_id END,
             handle_digest = NULL, sealed = NULL
         WHERE id = p_id AND state = p_from;
         RETURN FOUND;
@@ -133,9 +157,11 @@ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
     UPDATE private_auth.local_native_workflows
     SET state = 'verified', user_id = p_user_id, session_id = p_session_id,
+        signup_resume_user_id = CASE WHEN purpose = 'signup' THEN p_user_id ELSE signup_resume_user_id END,
         handle_digest = p_handle_digest, sealed = p_sealed,
         expires_at = LEAST(expires_at, to_timestamp(p_exp) - interval '15 seconds')
     WHERE id = p_id AND state = 'verifying' AND expires_at > clock_timestamp()
+        AND (signup_resume_user_id IS NULL OR signup_resume_user_id = p_user_id)
         AND to_timestamp(p_exp) > clock_timestamp() + interval '15 seconds';
     RETURN FOUND;
 END
@@ -191,6 +217,8 @@ REVOKE ALL ON FUNCTION private_auth.admit_local_native_session(uuid, uuid) FROM 
 REVOKE ALL ON FUNCTION private_auth.has_local_native_session(uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION private_auth.admit_local_native_session(uuid, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION private_auth.has_local_native_session(uuid, uuid) TO service_role;
+REVOKE ALL ON FUNCTION private_auth.remove_local_native_session(uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION private_auth.remove_local_native_session(uuid, uuid) TO service_role;
 REVOKE ALL ON FUNCTION private_auth.reserve_local_native_otp(text, text),
     private_auth.start_local_native_verification(text, text), private_auth.move_local_native_workflow(uuid, text, text),
     private_auth.save_local_native_workflow(uuid, uuid, uuid, text, jsonb, bigint),
@@ -201,4 +229,9 @@ GRANT EXECUTE ON FUNCTION private_auth.reserve_local_native_otp(text, text),
     private_auth.save_local_native_workflow(uuid, uuid, uuid, text, jsonb, bigint),
     private_auth.claim_local_native_workflow(text, text, text),
     private_auth.clear_expired_local_native_workflows() TO service_role;
+
+-- Keep cleanup in the pinned disposable database. Each scheduled invocation
+-- erases at most one batch and makes no provider or network calls.
+SELECT cron.schedule('b2-local-native-expiry', '* * * * *',
+    $job$SET statement_timeout = '5s'; SELECT private_auth.clear_expired_local_native_workflows();$job$);
 COMMIT;

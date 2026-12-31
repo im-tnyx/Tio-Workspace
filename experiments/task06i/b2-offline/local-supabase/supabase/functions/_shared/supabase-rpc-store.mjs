@@ -45,6 +45,9 @@ export class LocalSupabaseRpcStore {
   async hasApplicationSession({ userId, sessionId }) {
     return this.#rpc('has_local_native_session', { p_user_id: userId, p_session_id: sessionId });
   }
+  async removeApplicationSession({ userId, sessionId }) {
+    return this.#rpc('remove_local_native_session', { p_user_id: userId, p_session_id: sessionId });
+  }
   async reserveNativeOtp(email, purpose) {
     return this.#rpc('reserve_local_native_otp', { p_email: email, p_purpose: purpose });
   }

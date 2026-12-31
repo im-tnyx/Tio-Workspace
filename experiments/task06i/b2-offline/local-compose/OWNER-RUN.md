@@ -42,4 +42,4 @@ Use the current B2 opt-in database and provider settings, then run the targeted 
 node --test experiments/task06i/b2-offline/native-auth-broker.integration.test.mjs
 ~~~
 
-Credential workflows keep only a short-lived sealed access token. Completion removes the ciphertext and revokes its provider session. The private expiry sweep can be called independently and also runs on broker send reservation. Scheduling an idle sweep and operator reconciliation of quarantined workflows remain acceptance work.
+Credential workflows keep only a short-lived sealed access token. Completion removes the ciphertext and revokes its provider session. The fixture installs a local pg_cron job that clears up to 100 expired verified workflows each minute. It clears sealed credentials and handle digests. Provider logout is separate. Complete exclusive Compose disposal to remove the scheduled job and all synthetic provider state. Resume an abandoned confirmed signup via the existing recovery flow with a fresh provider verification. Operator reconciliation of quarantined workflows remains acceptance work.

@@ -24,7 +24,7 @@ function tokenFor(overrides) {
   return `mock.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.mock`;
 }
 
-function fixture({ claimOverrides, providerUser = user, admit = true } = {}) {
+function fixture({ claimOverrides, providerUser = user, admit = true, logoutStatus = 204 } = {}) {
   const token = tokenFor(claimOverrides);
   let admitted = false;
   let live = true;
@@ -50,8 +50,8 @@ function fixture({ claimOverrides, providerUser = user, admit = true } = {}) {
       if (path === '/auth/v1/user')
         return live ? Response.json(providerUser) : new Response(null, { status: 403 });
       assert.equal(path, '/auth/v1/logout?scope=local');
-      live = false;
-      return new Response(null, { status: 204 });
+      if (logoutStatus === 204) live = false;
+      return new Response(null, { status: logoutStatus });
     },
     admissions: {
       async admitApplicationSession(identity) {
@@ -62,6 +62,13 @@ function fixture({ claimOverrides, providerUser = user, admit = true } = {}) {
       async hasApplicationSession(identity) {
         assert.deepEqual(identity, { userId, sessionId });
         return admitted;
+      },
+      async removeApplicationSession(identity) {
+        assert.deepEqual(identity, { userId, sessionId });
+        const removed = admitted;
+        admitted = false;
+        calls.push('remove-admission');
+        return removed;
       },
     },
   });
@@ -126,6 +133,21 @@ test('opt-in broker HTTP exposes only admission and session readback', async () 
   const admitted = await handle(request('/native/session', bearer));
   assert.equal(admitted.headers.get('Cache-Control'), 'no-store');
   assert.deepEqual(await admitted.json(), { userId });
+});
+
+test('logout removes the exact admission before provider failure and reports incomplete logout', async () => {
+  const { broker, token, calls } = fixture({ logoutStatus: 503 });
+  await broker.signIn({ email, password });
+  const handle = createNativeBrokerHttpHandler(broker);
+  const response = await handle(new Request(`${issuer}/functions/v1/b2-auth/native/logout`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` },
+  }));
+  assert.equal(response.status, 503);
+  assert.deepEqual(calls.slice(-2), ['remove-admission', '/auth/v1/logout?scope=local']);
+  await assert.rejects(broker.authorize(token), /authorization_denied/);
+  const otp = fixture({ claimOverrides: { amr: [{ method: 'otp' }] } });
+  await assert.rejects(otp.broker.signOut(otp.token), /authorization_denied/);
+  assert.equal(otp.calls.includes('remove-admission'), false);
 });
 
 test('a lost credential update response closes the grant and quarantines without retrying the write', async () => {

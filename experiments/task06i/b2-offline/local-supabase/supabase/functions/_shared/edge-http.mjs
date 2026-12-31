@@ -68,8 +68,12 @@ export function createNativeBrokerHttpHandler(broker, workflows) {
     }
     if (request.method !== 'POST') return json(404, { error: 'request_rejected' });
     try {
-      if (route === '/native/session') {
+      if (route === '/native/session' || route === '/native/logout') {
         const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+        if (route === '/native/logout') {
+          await broker.signOut(token);
+          return new Response(null, { status: 204, headers });
+        }
         return json(200, await broker.authorize(token));
       }
       const workflow = Object.hasOwn(nativeWorkflows, route) ? nativeWorkflows[route] : null;
@@ -83,6 +87,9 @@ export function createNativeBrokerHttpHandler(broker, workflows) {
         return json(200, await workflows[operation](input, purpose));
       }
       return json(404, { error: 'request_rejected' });
-    } catch { return json(401, { error: 'request_rejected' }); }
+    } catch (error) {
+      const unavailable = route === '/native/logout' && error?.message !== 'application_authorization_denied';
+      return json(unavailable ? 503 : 401, { error: 'request_rejected' });
+    }
   };
 }

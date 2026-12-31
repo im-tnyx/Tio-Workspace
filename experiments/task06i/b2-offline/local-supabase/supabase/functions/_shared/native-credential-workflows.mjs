@@ -55,20 +55,26 @@ export function createNativeCredentialWorkflows({ providerOrigin, anonKey, broke
   return {
     async request({ email: input }, purpose) {
       const email = normalizeEmail(input);
-      const id = await store.reserveNativeOtp(email, purpose);
-      if (!id) return generic();
-      let outcome = 'quarantined';
+      const started = performance.now();
       try {
-        const response = await send(purpose === 'signup' ? '/otp' : '/recover', {
-          body: { email, ...(purpose === 'signup' && { create_user: true }) },
-        });
-        if (response.ok) outcome = 'waiting';
-        else if (response.status >= 400 && response.status < 500) outcome = 'closed';
-      } catch {
-        // An unknown delivery outcome must not be followed by an automatic resend.
+        const id = await store.reserveNativeOtp(email, purpose);
+        if (!id) return generic();
+        let outcome = 'quarantined';
+        try {
+          const response = await send(purpose === 'signup' ? '/otp' : '/recover', {
+            body: { email, ...(purpose === 'signup' && { create_user: true }) },
+          });
+          if (response.ok) outcome = 'waiting';
+          else if (response.status >= 400 && response.status < 500) outcome = 'closed';
+        } catch {
+          // An unknown delivery outcome must not be followed by an automatic resend.
+        }
+        await store.moveNativeWorkflow(id, 'sending', outcome);
+        return generic();
+      } finally {
+        const remaining = 750 - (performance.now() - started);
+        if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
       }
-      await store.moveNativeWorkflow(id, 'sending', outcome);
-      return generic();
     },
     async verify({ email: input, code }, purpose) {
       const email = normalizeEmail(input);
