@@ -1,0 +1,76 @@
+# Proposed Auth contract amendment — Managed Supabase authentication and Tio authorization
+
+Status is PROPOSED for explicit owner acceptance. This document implements no trust-model change. PR #72 records rejection of the database guard. No further Auth-table guard is proposed. P1 remains OPEN until the replacement architecture is accepted, implemented and independently verified.
+
+## 1. Provider responsibilities
+
+Supabase owns immutable account UUIDs, email ownership verification, native credentials, sessions, refresh tokens and password replacement. Native OTP/recovery sessions are real provider authentication capabilities and can authorize native credential changes. They do not grant Tio resource access. Managed native endpoints remain reachable independently of the Tio UI and gateway.
+
+Pinned v2.199.0 verification can issue a session. Native user password update retains its caller session while revoking other sessions. Admin reset uses a different all-session revocation path. Source and support must be reassessed for the managed version before hosted acceptance. [Verification source](https://github.com/supabase/auth/blob/v2.199.0/internal/api/verify.go), [user update](https://github.com/supabase/auth/blob/v2.199.0/internal/api/user.go), [password/session model](https://github.com/supabase/auth/blob/v2.199.0/internal/models/user.go)
+
+## 2. Tio authorization responsibilities
+
+Use a server authorization broker for initial protected online resources. Every protected request requires a valid provider token, current provider session validation, a private Tio application-session authorization tied to exact UUID and session_id, current server-owned profile eligibility and any applicable account restriction. Missing state or unavailable validation denies access. Password authentication is necessary but insufficient for resource authorization.
+
+Only the broker's explicit password sign-in endpoint creates the private application-session authorization, after successful native password authentication and validated UUID/session identity. Before any application admission, require a current provider-confirmed email identity for the returned UUID and reject anonymous or unconfirmed identities. Password success alone does not prove email confirmation under every provider configuration. The record grants only the operations justified by the current server stage. A password-authenticated account with incomplete profile can access only its controlled profile-setup endpoints. A client flag, user_metadata, email address, JWT role, token presence or navigation stage cannot create or advance eligibility. Read-back after an uncertain write must identify the recorded operation before retry.
+
+AMR is provider-signed evidence, not an application authorization decision. Validate issuer, audience, signature, expiry, subject and session_id. The Custom Access Token Hook should allow native OTP/recovery authentication to complete while classifying it as ineligible for Tio access. Initial password issuance can be classified as a password candidate. On refresh, authentication_method=token_refresh does not establish password proof. Preserve the original method and existing same-session broker authorization, reject unknown/malformed/mixed method evidence, and never promote OTP through refresh. Any hook claim is only a candidate signal and cannot replace current server checks. [Hook contract](https://supabase.com/docs/guides/auth/auth-hooks/custom-access-token-hook)
+
+## 3. Retained guarantees and exact amendments
+
+| Requirement | Proposed treatment |
+|---|---|
+| Same-account UUID and encrypted local binding | Retain exact provider UUID. Email drift never remaps an installation. Deny a different UUID and retain encrypted history. |
+| Explicit Tio password sign-in | Retain. OTP/recovery returns no Tio application authorization and never opens protected local history. |
+| Profile and local readiness | Retain server-owned profile eligibility and native same-UUID key/store checks. A server response cannot prove that a local encrypted store is safely open. |
+| Exact atomic Tio OTP/lifecycle grant at every password commit | Replace with provider-native credential authority. Tio workflow grants can remain purpose-bound and single-use inside the broker, but cannot prohibit native password changes or atomically constrain every provider mutation. |
+| Recovery creates no session anywhere | Amend to no persisted Tio client/application session. Supabase may create a temporary provider recovery session, retained only server-side for the Tio flow. Other clients may invoke native recovery independently. |
+| Recovery authority permits only one provider password write | Native session authority can permit further credential calls until revoked. Broker workflow grants remain single-use, and successful broker reset must revoke its temporary provider session. Global single-use credential authority is not promised. |
+| Password policy | Retain exact untrimmed/un-normalized input, 8–64 code points, 72 UTF-8 bytes and no added complexity on Tio enrollment/reset endpoints. Existing-account sign-in remains unrestricted by this new-password validator. Provider-wide 64-code-point maximum is not established. |
+| Session revocation | Retain short 300-second access-token target and live online checks. Logout/session deletion does not invalidate a JWT signature. Native caller-session retention and already admitted requests require the explicit boundaries in section 6. |
+
+Pinned provider minimum length counts Unicode code points and its maximum checks 72 bytes. Configuring minimum 8 and no required character sets preserves those provider controls. The API has no demonstrated setting for Tio's 64-code-point maximum. A 65-character ASCII password can therefore bypass the Tio enrollment validator through native endpoints while staying below the provider byte limit. This is a provider-policy limitation requiring owner acceptance, not a change to Tio input handling. [Pinned password validator](https://github.com/supabase/auth/blob/v2.199.0/internal/api/password.go), [password settings](https://supabase.com/docs/guides/auth/password-security)
+
+## 4. Signup, sign-in and recovery
+
+Preserve Email → OTP → Password presentation where native behavior permits. For signup, request native email OTP, verify it on the broker, bind the returned exact UUID, and hold the temporary provider session server-side with bounded expiry and no logging. The client receives only an opaque, purpose-bound workflow handle held in memory and invalidated on cancellation, identity/purpose change or expiry. Keep server-held provider tokens in protected storage with short retention, access control and deletion on completion; never include them in client payloads or logs. Validate password before consuming that handle, then use the native authenticated user endpoint for that session's UUID. Revoke the temporary session and discard the handle. Require explicit password sign-in before Tio profile setup. Do not use Admin GET-by-email followed by PUT as the credential authorization mechanism.
+
+An existing password-enabled account cannot be globally prevented from using native OTP credential authority. The Tio signup UI may direct it to sign-in or recovery using generic feedback, but this is a workflow rule rather than a provider security boundary. Provider-native UUID continuity, abandoned-signup resumption and duplicate-email behavior need local acceptance fixtures before implementation approval.
+
+Recovery follows Email → OTP → New Password and returns to Sign In with email prefilled. It uses a recovery-purpose handle and a temporary provider session, validates exact input, checks the returned UUID and invokes native password update. Revoke the temporary session after confirmed completion, discard its tokens/handle and require fresh password sign-in. Wrong-purpose, stale and replayed broker handles fail. Lost mutation or revocation responses stay quarantined without blind credential-write retry. Existing Tio application authorizations for that UUID are revoked by the broker before it reports recovery complete.
+
+Password sign-in uses a separate non-persisting provider client instance. Never let server SDK session state leak across users. Successful password proof creates an application-session authorization for the returned UUID/session_id. Same-session refresh can extend it only after live validation. Refresh cannot create a new authorization for an unadmitted session. A fresh recovery session must never inherit an earlier password session's admission.
+
+## 5. Protected Data API, Storage and Edge policy
+
+For this initial architecture, deny direct anon/authenticated access to protected application tables, RPCs and private Storage objects. Keep privileged credentials server-only. A direct provider token, including a password token, cannot bypass this policy. All protected access passes through the broker, which validates the requesting user and current application-session authorization before each operation.
+
+The broker issues only fixed, ownership-scoped database operations. It derives owner UUID from validated identity and rechecks authorization revision and eligibility in the same application-database transaction as protected data changes. It must not expose an arbitrary service-role query proxy. Storage access uses broker streaming with the same checks and explicit owner/object mapping. Avoid public buckets, cached authorization and transferable signed URLs for protected objects. Protected Edge handlers use this policy too. Future direct RLS/Storage access requires a separately verified live policy before authorization.
+
+This is a proposal for application tables and private resources, with no Auth-table modifications. Broad service-role privileges enlarge broker compromise impact and require a fixed API surface, secret isolation and negative cross-account tests. No claim of protected Data API, Storage or Edge acceptance is made from PR #71's Auth endpoint evidence.
+
+## 6. Current sessions, revocation and abuse protection
+
+Validate each online bearer with live Auth getUser plus local verification of its signed session claims, then check private Tio authorization and account revision. In pinned source, Auth validates the JWT's current session row. Hosted behavior must pass the same acceptance case. Offline same-bound encrypted access retains its accepted revocation-delay contract. [getUser](https://supabase.com/docs/reference/javascript/auth-getuser), [pinned session validator](https://github.com/supabase/auth/blob/v2.199.0/internal/api/auth.go), [session documentation](https://supabase.com/docs/guides/auth/sessions)
+
+Broker logout/recovery revokes Tio authorizations and requests appropriate provider sign-out. Native recovery normally revokes other provider sessions; its caller remains provider-authenticated until separately signed out, but has no Tio application authorization. Native password update by an already admitted password session can retain that caller's session. An unconditional all-sessions logout after every native credential change cannot be guaranteed by this design and requires explicit owner disposition.
+
+Live Auth validation and a later resource commit are separate transactions. A request admitted just before remote revocation can finish. This proposal guarantees denial on subsequent validation after revocation becomes observable, with no authorization cache. It does not guarantee instantaneous cancellation of every in-flight request, streaming response or already delivered byte. If the accepted session contract requires that stronger guarantee, this proposal is not acceptable without a different provider/resource boundary.
+
+Retain the ADR-017 abuse targets of six digits, 10-minute expiry, 60-second resend, five sends per email/hour, five failed attempts per challenge and 15-minute cooldown. Enforce broker limits durably and use supported native provider limits too. Direct native routes must be tested separately. Broker rate limits cannot protect those routes by themselves. Exact per-challenge failure/cooldown semantics and global per-email limits are not established for this proposal. Delivery hooks may help limit sending but do not establish verification-attempt enforcement. Keep abuse protection as an open activation gate requiring a demonstrated supported control or a specific owner-approved target amendment. [Provider rate limits](https://supabase.com/docs/guides/auth/rate-limits)
+
+## 7. Migration from the B2 adapter
+
+Preserve PR #70/#71 evidence and PR #72's rejected experiment. Add a separate local adapter behind the existing interfaces and preserve the UI where feasible. Replace custom credential-authority calls with native provider verification/user update and server-held temporary session handles. Keep workflow fencing/quarantine and input validation, and reclassify lifecycle as Tio application eligibility rather than universal provider password authority.
+
+Replace the current hook's blanket OTP issuance rejection with the candidate classification described above. The existing local Kong PUT denial is a development boundary and cannot represent managed native access. Introduce broker authorization and deny-by-default protected-resource policies before allowing native OTP issuance in any release environment. Invalidate legacy development grants/admissions during the approved local cutover. Preserve UUIDs and retained encrypted data. An ambiguous existing account is quarantined for explicit same-account reconciliation.
+
+## 8. Minimal implementation and acceptance plan
+
+First obtain owner acceptance of the amendments and resolution of the abuse and session-guarantee gaps. Then authorize a local-only vertical slice using existing Compose fixtures. No changed production trust model follows from this document.
+
+Require native signup/resumption and recovery on the same UUID, exact password boundaries, purpose/replay/expiry failures, temporary-session cleanup and indeterminate-response quarantine. Separately show OTP/recovery, refreshed OTP/recovery, mixed/unknown AMR, missing claims and a direct native bearer alone cannot mint Tio authorization. Supplying valid credentials to the explicit broker password sign-in endpoint is the intended admission path. Confirm explicit password sign-in admits only the intended UUID and stage, and refresh never promotes an unadmitted session.
+
+For Data API, Storage and Edge, run protected positive controls through the broker plus direct/native-token negatives and cross-account negatives. Verify incomplete-profile endpoint scope, revoked grants, account revisions, old refresh rejection and unexpired bearer denial after reset/logout, including native reset outside the broker. Measure the admitted-request race and caller-retention cases. Test native-route abuse limits and provider-wide password-policy differences explicitly. Native device acceptance must prove protected same-UUID encrypted-store readiness and no automatic recovery login.
+
+Independent security review and separately authorized hosted evidence are mandatory before release acceptance. P1 OPEN, Issue #63 OPEN/BLOCKED, B1 BLOCKED/FROZEN, hosted evidence 5/18, production Auth STRICT NO-GO.
