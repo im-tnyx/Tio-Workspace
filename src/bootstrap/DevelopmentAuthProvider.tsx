@@ -11,7 +11,7 @@ export function DevelopmentAuthProvider({ children }: { children: ReactNode }) {
     const config = localAuthConfig(__DEV__, process.env.EXPO_PUBLIC_AUTH_MODE,
       process.env.EXPO_PUBLIC_B2_API_URL, process.env.EXPO_PUBLIC_B2_ANON_KEY);
     if (!config) return null;
-    const transport = createLocalAuthTransport(config.url, config.key);
+    const transport = createLocalAuthTransport(config.url, config.key, config.nativeBroker);
     return { auth: new DevelopmentAuth(transport), transport };
   });
   useEffect(() => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DevelopmentAuth } from '../src/features/onboarding/application/developmentAuth.ts';
 import { localAuthConfig } from '../src/platform/auth/localAuthConfig.ts';
+import { localNativeBrokerFetch } from '../src/platform/auth/localNativeBrokerFetch.ts';
 import { boundSessionStorage, localBindingKey } from '../src/platform/auth/boundSessionStorage.ts';
 import { foregroundRefresh } from '../src/platform/auth/foregroundRefresh.ts';
 import { validNewPassword } from '../src/shared/utils/passwordPolicy.ts';
@@ -221,4 +222,23 @@ test('resend fences an older in-flight verification response', async () => {
   finish({ grantId: 'stale-before-resend' });
   await assert.rejects(oldVerification);
   await assert.rejects(auth.complete(address, 'synthetic', 'signup'));
+});
+test('local native SDK routes password, refresh and local logout through the broker', async () => {
+  const origin = 'http://127.0.0.1:55821';
+  const calls: string[] = [];
+  const perform: typeof fetch = async (input) => {
+    calls.push(String(input));
+    return new Response(null, { status: 204 });
+  };
+  const nativeFetch = localNativeBrokerFetch(origin, perform);
+  await nativeFetch(`${origin}/auth/v1/token?grant_type=password`, { method: 'POST' });
+  await nativeFetch(`${origin}/auth/v1/token?grant_type=refresh_token`, { method: 'POST' });
+  await nativeFetch(`${origin}/auth/v1/logout?scope=local`, { method: 'POST' });
+  await nativeFetch(`${origin}/auth/v1/user`, { method: 'GET' });
+  assert.deepEqual(calls, [
+    `${origin}/functions/v1/b2-auth/native/sign-in`,
+    `${origin}/functions/v1/b2-auth/native/refresh`,
+    `${origin}/functions/v1/b2-auth/native/logout`,
+    `${origin}/auth/v1/user`,
+  ]);
 });

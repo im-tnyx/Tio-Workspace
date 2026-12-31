@@ -29,6 +29,7 @@ export class LocalSupabaseRpcStore {
           'Accept-Profile': 'private_auth',
         },
         body: JSON.stringify(args),
+        redirect: 'error',
         signal: AbortSignal.timeout(10_000),
       });
     } catch { throw new Error('rpc_outcome_indeterminate'); }
@@ -37,6 +38,32 @@ export class LocalSupabaseRpcStore {
       const body = await response.json();
       return Array.isArray(body) ? body[0] ?? null : body;
     } catch { throw new Error('rpc_outcome_indeterminate'); }
+  }
+  async admitApplicationSession({ userId, sessionId }) {
+    return this.#rpc('admit_local_native_session', { p_user_id: userId, p_session_id: sessionId });
+  }
+  async hasApplicationSession({ userId, sessionId }) {
+    return this.#rpc('has_local_native_session', { p_user_id: userId, p_session_id: sessionId });
+  }
+  async removeApplicationSession({ userId, sessionId }) {
+    return this.#rpc('remove_local_native_session', { p_user_id: userId, p_session_id: sessionId });
+  }
+  async reserveNativeOtp(email, purpose) {
+    return this.#rpc('reserve_local_native_otp', { p_email: email, p_purpose: purpose });
+  }
+  async startNativeVerification(email, purpose) {
+    return this.#rpc('start_local_native_verification', { p_email: email, p_purpose: purpose });
+  }
+  async moveNativeWorkflow(id, from, to) {
+    return this.#rpc('move_local_native_workflow', { p_id: id, p_from: from, p_to: to });
+  }
+  async saveNativeWorkflow({ id, userId, sessionId, expiresAt }, digest, sealed) {
+    return this.#rpc('save_local_native_workflow', { p_id: id, p_user_id: userId, p_session_id: sessionId,
+      p_handle_digest: digest, p_sealed: sealed, p_exp: expiresAt });
+  }
+  async claimNativeWorkflow(email, purpose, digest) {
+    return this.#rpc('claim_local_native_workflow', { p_email: email, p_purpose: purpose,
+      p_handle_digest: digest });
   }
   async lifecycle(email) {
     const row = await this.#rpc('read_identity_lifecycle', { p_normalized_email: identity(email) });

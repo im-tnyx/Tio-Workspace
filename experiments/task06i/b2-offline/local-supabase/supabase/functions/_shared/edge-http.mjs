@@ -48,3 +48,48 @@ export function createEdgeHttpHandler(gateway) {
     } catch { return json(400, { error: 'request_rejected' }); }
   };
 }
+
+const nativeWorkflows = Object.freeze({
+  '/signup/request': ['request', 'signup'],
+  '/signup/verify': ['verify', 'signup'],
+  '/signup/enroll': ['complete', 'signup'],
+  '/recovery/request': ['request', 'recovery'],
+  '/recovery/verify': ['verify', 'recovery'],
+  '/recovery/reset': ['complete', 'recovery'],
+});
+
+export function createNativeBrokerHttpHandler(broker, workflows) {
+  return async request => {
+    const route = new URL(request.url).pathname.replace(/^.*\/b2-auth/, '');
+    if (workflows && request.method === 'GET' && route === '/native/otp-template') {
+      return new Response('<p>Tio local verification code: {{ .Token }}</p>', {
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      });
+    }
+    if (request.method !== 'POST') return json(404, { error: 'request_rejected' });
+    try {
+      if (route === '/native/session' || route === '/native/logout') {
+        const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+        if (route === '/native/logout') {
+          await broker.signOut(token);
+          return new Response(null, { status: 204, headers });
+        }
+        return json(200, await broker.authorize(token));
+      }
+      const workflow = Object.hasOwn(nativeWorkflows, route) ? nativeWorkflows[route] : null;
+      if (route === '/native/sign-in' || route === '/native/refresh' || (workflows && workflow)) {
+        if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+          return json(400, { error: 'request_rejected' });
+        const input = await readSmallJson(request);
+        if (route === '/native/sign-in') return json(200, await broker.signIn(input));
+        if (route === '/native/refresh') return json(200, await broker.refresh(input));
+        const [operation, purpose] = workflow;
+        return json(200, await workflows[operation](input, purpose));
+      }
+      return json(404, { error: 'request_rejected' });
+    } catch (error) {
+      const unavailable = route === '/native/logout' && error?.message !== 'application_authorization_denied';
+      return json(unavailable ? 503 : 401, { error: 'request_rejected' });
+    }
+  };
+}

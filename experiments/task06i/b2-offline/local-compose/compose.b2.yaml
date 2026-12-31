@@ -43,7 +43,7 @@ services:
     networks: !override [b2-private]
     environment:
       GOTRUE_JWT_EXP: "300"
-      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_DISABLE_SIGNUP: ${B2_LOCAL_DISABLE_SIGNUP:-true}
       GOTRUE_PASSWORD_MIN_LENGTH: "8"
       GOTRUE_PASSWORD_REQUIRED_CHARACTERS: ""
       GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
@@ -51,6 +51,11 @@ services:
       GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
       GOTRUE_SMTP_HOST: mailpit
       GOTRUE_SMTP_PORT: "1025"
+      GOTRUE_SMTP_MAX_FREQUENCY: "60s"
+      GOTRUE_MAILER_OTP_LENGTH: "6"
+      GOTRUE_MAILER_OTP_EXP: "600"
+      GOTRUE_MAILER_TEMPLATES_CONFIRMATION: ${B2_LOCAL_OTP_TEMPLATE:-}
+      GOTRUE_MAILER_TEMPLATES_RECOVERY: ${B2_LOCAL_OTP_TEMPLATE:-}
       GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_ENABLED: "true"
       GOTRUE_HOOK_CUSTOM_ACCESS_TOKEN_URI: pg-functions://postgres/private_auth/custom_access_token_hook
 
@@ -83,6 +88,9 @@ services:
     environment:
       SUPABASE_URL: http://kong:8000
       B2_LOCAL_PROVIDER_MODE: "1"
+      B2_LOCAL_NATIVE_BROKER_MODE: ${B2_LOCAL_NATIVE_BROKER_MODE:-0}
+      B2_LOCAL_AUTH_ISSUER: ${API_EXTERNAL_URL}
+      B2_LOCAL_NATIVE_SEAL_KEY: ${B2_LOCAL_NATIVE_SEAL_KEY:-}
       B2_OTP_PEPPER: ${B2_OTP_PEPPER:?synthetic local pepper required}
       B2_LOCAL_TEST_OTP: ${B2_LOCAL_TEST_OTP:?synthetic local code required}
       VERIFY_JWT: "false"
