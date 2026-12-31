@@ -94,4 +94,4 @@ When a decision changes, update the relevant requirements/architecture/security/
 
 ## Proposed atomic identity binding resolution
 
-The [atomic password authorization assessment](29-ATOMIC-IDENTITY-BINDING-DECISION.md) recommends a separately approved database commit-guard feasibility gate. The current managed API has no demonstrated compliant atomic control. Provider support and transaction-local provenance are unverified. This proposal changes no accepted contract and does not close P1.
+The [atomic password authorization assessment](29-ATOMIC-IDENTITY-BINDING-DECISION.md) records rejection of the database commit guard after an isolated provenance experiment. The current managed API has no demonstrated compliant atomic control. The proposed provider-native product-contract change requires explicit owner approval. This result changes no accepted contract and does not close P1.
