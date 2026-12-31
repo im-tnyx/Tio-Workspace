@@ -21,7 +21,7 @@
 
 | Field / scope | Minimum | Maximum | Rule |
 |---|---:|---:|---|
-| **Password** for signup/reset | **8 characters** | **64 characters** | Preserve exact input; no silent trimming, truncation or arbitrary symbol rules; validate on the actual Auth server and protect against known compromised passwords when supported |
+| **Password** for signup/reset | **8 Unicode code points** | **64 Unicode code points; 72 UTF-8 bytes** | Preserve exact input; no silent trimming, truncation or arbitrary symbol rules; validate on the actual Auth server and protect against known compromised passwords when supported |
 | **Username** (required in proposed Account Setup, not sign-in ID; private schema approval pending) | **3 Unicode grapheme clusters** | **16 grapheme clusters** | Hindi/Devanagari permitted; normalize carefully and reject spoofing/control characters |
 | Email address | Valid format | 254 chars (**technical proposal**) | Provider-authoritative validation; not a selected product quota |
 | **Saved program title** | **3 grapheme clusters** | **25 grapheme clusters** | Unicode/Hindi-aware, validated at save; separate from program count |
@@ -66,10 +66,13 @@
 
 **Owner has selected policy:** min/max across sensitive input/collections, verified email OTP signup with real anti-abuse defenses, no guest access, optional app-lock **deferred**, membership **after** working app and upfront modularity to limit future refactor.
 
-**Still pending:** provider ability to enforce approved OTP targets and password 8–64, production SMTP/hook settings, required proposed Username creation/uniqueness and private-profile approval, custom-exercise membership entitlement design, native device/abuse tests, original app icon and verification of `com.tnyx.tio` ownership/uniqueness in both ecosystems. **Product numbers including saved program/routine name 3–25 are selected; no backend controls are yet running.** CAPTCHA remains deferred.
+**Still pending:** provider ability to enforce approved OTP targets and password 8–64 code points / 72 UTF-8 bytes, production SMTP/hook settings, required proposed Username creation/uniqueness and private-profile approval, custom-exercise membership entitlement design, native device/abuse tests, original app icon and verification of `com.tnyx.tio` ownership/uniqueness in both ecosystems. **Product numbers including saved program/routine name 3–25 are selected; no backend controls are yet running.** CAPTCHA remains deferred.
 
 **Exit tests after separately approved work:** `AUTH-11/12/13/14`, `LIMIT-01/02/03/04`, `SEC-06` in [test plan](08-TEST-PLAN.md). Also preserve existing offline, logout, account-mismatch, ciphertext and OS-backup negative tests. **Phase 1.1 shell** remains nonfunctional placeholders; Auth is Phase 1.2, encrypted workout store is Phase 1.3, and feature limits are checked with respective local workout features (1.4–1.6). Future membership/Sync implementation is outside Phase 1.
 
 ---
 
 [← Phase 0 approval pack](22-PHASE-0-DESIGN-AND-PHASE-1-APPROVAL.md) · [← Decision queue](17-PHASE-0-DECISION-PACK.md)
+
+
+**Owner-approved provider compatibility refinement (2026-12-31):** Signup password enrollment and password reset require **8–64 Unicode code points and at most 72 UTF-8 bytes**. Both limits apply independently. Preserve exact input: no trimming, normalization, truncation or added complexity rules. Reject ill-formed Unicode rather than silently encoding replacement characters. Show clear validation feedback before dispatch; local validation errors preserve the purpose-bound grant for correction without renewing its server expiry. Trusted server validation must precede grant consumption and Admin mutation. Existing-account password sign-in has no new enrollment/reset restriction. The pinned provider checks its maximum using Go `len(password)` (bytes) and minimum using Unicode rune count: [provider source](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/api/password.go). This is an approved policy refinement and development-only implementation scope, not hosted evidence or release authorization.

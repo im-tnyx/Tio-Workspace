@@ -1,3 +1,5 @@
+import { validNewPassword } from '../../../shared/utils/passwordPolicy.ts';
+
 export type AuthPurpose = 'signup' | 'recovery';
 export interface DevelopmentAuthTransport {
   edge(path: string, body: Record<string, string>): Promise<Record<string, unknown>>;
@@ -37,10 +39,14 @@ export class DevelopmentAuth {
   async complete(email: string, password: string, purpose: AuthPurpose) {
     this.synthetic(email);
     const grant = this.grant;
-    this.clear(); // Never automatically replay an uncertain enrollment/reset.
     if (!grant || grant.email !== email || grant.purpose !== purpose) {
+      this.clear();
       throw new Error('request_rejected');
     }
+    // Recoverable local errors neither dispatch nor discard a valid grant.
+    // Server expiry remains authoritative; this does not renew the grant.
+    if (!validNewPassword(password)) throw new Error('invalid_new_password');
+    this.clear(); // Never automatically replay an uncertain enrollment/reset.
     const result = await this.transport.edge(`/${purpose}/${purpose === 'signup' ? 'enroll' : 'reset'}`,
       { email, password, grantId: grant.id });
     if (result.completed !== true) throw new Error('request_rejected');

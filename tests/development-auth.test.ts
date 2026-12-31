@@ -4,6 +4,7 @@ import { DevelopmentAuth } from '../src/features/onboarding/application/developm
 import { localAuthConfig } from '../src/platform/auth/localAuthConfig.ts';
 import { boundSessionStorage, localBindingKey } from '../src/platform/auth/boundSessionStorage.ts';
 import { foregroundRefresh } from '../src/platform/auth/foregroundRefresh.ts';
+import { validNewPassword } from '../src/shared/utils/passwordPolicy.ts';
 
 const address = 'synthetic@example.invalid';
 const key = `header.${Buffer.from(JSON.stringify({ role: 'anon' })).toString('base64url')}.signature`;
@@ -19,6 +20,53 @@ function fixture() {
   };
   return { auth: new DevelopmentAuth(transport), calls, transport };
 }
+
+test('new-password Unicode policy counts code points and UTF-8 bytes without transforming input', () => {
+  for (const length of [0, 7, 8, 9, 63, 64, 65]) {
+    assert.equal(validNewPassword('x'.repeat(length)), length >= 8 && length <= 64);
+  }
+  for (const [value, expected] of [
+    ['😀'.repeat(7), false], ['😀'.repeat(8), true], ['a'.repeat(61) + '😀'.repeat(2), true],
+    ['😀'.repeat(17) + 'abc', true], // 71 bytes
+    ['😀'.repeat(18), true], // 72 bytes
+    ['😀'.repeat(18) + 'a', false], // 73 bytes
+    ['é'.repeat(36), true], ['é'.repeat(37), false],
+    ['e\u0301'.repeat(24), true], ['e\u0301'.repeat(25), false],
+    [' '.repeat(8), true], ['\ud800'.repeat(8), false],
+  ] as const) assert.equal(validNewPassword(value), expected);
+});
+
+test('invalid enrollment/reset input preserves grant for exact corrected input and never restricts sign-in', async () => {
+  for (const purpose of ['signup', 'recovery'] as const) {
+    const { auth, transport, calls } = fixture();
+    const bodies: Record<string, string>[] = [];
+    const edge = transport.edge;
+    transport.edge = async (path, body) => { bodies.push(body); return edge(path, body); };
+    await auth.verify(address, '123456', purpose);
+    for (const password of ['', 'x'.repeat(7), 'x'.repeat(65), '😀'.repeat(18) + 'a']) {
+      await assert.rejects(auth.complete(address, password, purpose), /invalid_new_password/);
+    }
+    assert.equal(calls.length, 1, 'invalid input must not dispatch');
+    const password = ' é😀abcd ';
+    await auth.complete(address, password, purpose);
+    assert.equal(bodies.at(-1)?.password, password);
+    await assert.rejects(auth.complete(address, password, purpose));
+    await auth.signIn(address, 'short');
+    assert.equal(calls.at(-1), 'signin');
+  }
+});
+
+test('validation correction cannot resurrect a cleared grant or replay an uncertain dispatched completion', async () => {
+  const { auth, transport } = fixture();
+  await auth.verify(address, '123456', 'signup');
+  await assert.rejects(auth.complete(address, '', 'signup'));
+  auth.clear();
+  await assert.rejects(auth.complete(address, 'eight888', 'signup'), /request_rejected/);
+  await auth.verify(address, '123456', 'signup');
+  transport.edge = async () => { throw new Error('uncertain'); };
+  await assert.rejects(auth.complete(address, 'eight888', 'signup'), /uncertain/);
+  await assert.rejects(auth.complete(address, 'eight888', 'signup'), /request_rejected/);
+});
 test('release and unconfigured development cannot enable local Auth', () => {
   assert.equal(localAuthConfig(false, 'local-b2', 'http://127.0.0.1:55821', key), null);
   assert.equal(localAuthConfig(true), null);

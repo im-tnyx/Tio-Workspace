@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import { readFileSync } from 'node:fs';
 import { LocalChallengeStore, OfflineAuthGateway, Purpose } from './offline-auth.mjs';
 import { FakeAuthAdmin, FakeMailTransport } from './fake-providers.mjs';
 import { createLocalHandlers } from './handlers.mjs';
@@ -20,6 +21,45 @@ function setup() {
   return { store, admin, mail, gateway, handlers: createLocalHandlers(gateway),
     advance: ms => { now += ms; } };
 }
+
+test('server signup/reset password boundaries preserve a grant on invalid input and exact accepted input', async () => {
+  assert.match(readFileSync(new URL('./local-supabase/supabase/config.toml', import.meta.url), 'utf8'), /^minimum_password_length = 8$/m);
+  const compose = readFileSync(new URL('./local-compose/compose.b2.yaml', import.meta.url), 'utf8');
+  assert.match(compose, /GOTRUE_PASSWORD_MIN_LENGTH: "8"/);
+  assert.match(compose, /GOTRUE_PASSWORD_REQUIRED_CHARACTERS: ""/);
+  const cases = [
+    ['😀'.repeat(7), false], ['😀'.repeat(8), true], ['a'.repeat(61) + '😀'.repeat(2), true],
+    ['', false], ...[7, 8, 9, 63, 64, 65].map(n => ['x'.repeat(n), n >= 8 && n <= 64]),
+    ['😀'.repeat(17) + 'abc', true], ['😀'.repeat(18), true],
+    ['😀'.repeat(18) + 'a', false], ['é'.repeat(36), true], ['é'.repeat(37), false],
+    ['e\u0301'.repeat(24), true], ['e\u0301'.repeat(25), false],
+    [' '.repeat(8), true], [' é😀abcd ', true], ['\ud800'.repeat(8), false],
+  ];
+  for (const purpose of ['signup', 'recovery']) {
+    for (const [password, expected] of cases) {
+      const { handlers, mail, store, admin, advance } = setup();
+      const email = 'boundary@example.invalid';
+      await handlers.requestSignupOtp({ email });
+      let verified = await handlers.verifySignupOtp({ email, code: mail.latest().code });
+      if (purpose === 'recovery') {
+        assert.equal((await handlers.enrollPassword({ email, grantId: verified.body.grantId,
+          password: 'initial888' })).status, 200);
+        advance(60_000);
+        await handlers.requestRecoveryOtp({ email });
+        verified = await handlers.verifyRecoveryOtp({ email, code: mail.latest().code });
+      }
+      const complete = purpose === 'signup' ? handlers.enrollPassword : handlers.resetPassword;
+      const before = store.operationCount();
+      const result = await complete({ email, grantId: verified.body.grantId, password });
+      assert.equal(result.status, expected ? 200 : 400);
+      if (!expected) {
+        assert.equal(store.operationCount(), before);
+        assert.equal((await complete({ email, grantId: verified.body.grantId,
+          password: 'correct888' })).status, 200);
+      } else assert.equal(admin.verifyFakePassword(email, password), true);
+    }
+  }
+});
 
 test('public OTP request floor covers eligible and ineligible local paths', async () => {
   const store = new LocalChallengeStore();

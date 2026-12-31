@@ -1,6 +1,7 @@
 // Offline-only server prototype. No network, Supabase SDK, or real credentials.
 import { createHmac, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import { validNewPassword } from './password-policy.mjs';
 
 export const Purpose = Object.freeze({
   signup: 'signup_initial_password',
@@ -219,7 +220,7 @@ export class OfflineAuthGateway {
   }
   async #passwordOperation({ email, purpose, grantId, password }) {
     if (!validEmail(email) || typeof grantId !== 'string' || typeof password !== 'string' ||
-        password.length < 12 || password.length > 128) throw reject('invalid_request');
+        !validNewPassword(password)) throw reject('invalid_request');
     if (purpose === Purpose.signup && !(await this.store.lifecycle(email))) {
       const creation = await this.store.reserveProvisional({ email, grantId, clock: this.clock });
       await this.store.begin(creation.id);
