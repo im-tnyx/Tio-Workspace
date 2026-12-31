@@ -48,3 +48,22 @@ export function createEdgeHttpHandler(gateway) {
     } catch { return json(400, { error: 'request_rejected' }); }
   };
 }
+
+export function createNativeBrokerHttpHandler(broker) {
+  return async request => {
+    const route = new URL(request.url).pathname.replace(/^.*\/b2-auth/, '');
+    if (request.method !== 'POST') return json(404, { error: 'request_rejected' });
+    try {
+      if (route === '/native/sign-in') {
+        if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+          return json(400, { error: 'request_rejected' });
+        return json(200, await broker.signIn(await readSmallJson(request)));
+      }
+      if (route === '/native/session') {
+        const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+        return json(200, await broker.authorize(token));
+      }
+      return json(404, { error: 'request_rejected' });
+    } catch { return json(401, { error: 'request_rejected' }); }
+  };
+}

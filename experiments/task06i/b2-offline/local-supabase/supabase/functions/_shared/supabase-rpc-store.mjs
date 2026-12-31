@@ -38,6 +38,12 @@ export class LocalSupabaseRpcStore {
       return Array.isArray(body) ? body[0] ?? null : body;
     } catch { throw new Error('rpc_outcome_indeterminate'); }
   }
+  async admitApplicationSession({ userId, sessionId }) {
+    return this.#rpc('admit_local_native_session', { p_user_id: userId, p_session_id: sessionId });
+  }
+  async hasApplicationSession({ userId, sessionId }) {
+    return this.#rpc('has_local_native_session', { p_user_id: userId, p_session_id: sessionId });
+  }
   async lifecycle(email) {
     const row = await this.#rpc('read_identity_lifecycle', { p_normalized_email: identity(email) });
     if (!row) return undefined;

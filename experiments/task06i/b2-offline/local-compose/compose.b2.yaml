@@ -83,6 +83,8 @@ services:
     environment:
       SUPABASE_URL: http://kong:8000
       B2_LOCAL_PROVIDER_MODE: "1"
+      B2_LOCAL_NATIVE_BROKER_MODE: ${B2_LOCAL_NATIVE_BROKER_MODE:-0}
+      B2_LOCAL_AUTH_ISSUER: ${API_EXTERNAL_URL}
       B2_OTP_PEPPER: ${B2_OTP_PEPPER:?synthetic local pepper required}
       B2_LOCAL_TEST_OTP: ${B2_LOCAL_TEST_OTP:?synthetic local code required}
       VERIFY_JWT: "false"
