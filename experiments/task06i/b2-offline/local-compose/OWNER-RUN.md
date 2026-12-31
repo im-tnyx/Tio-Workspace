@@ -16,6 +16,7 @@ These checks cover the local source, state transitions and stubbed provider cont
 
 ## Approved local integration boundary
 
+- On Windows resolve the supported CLI dynamically: `$docker = (Get-Command docker.exe -CommandType Application).Source`. Verify `& $docker --context desktop-linux version` and `& $docker --context desktop-linux compose version` before using the preserved stack. Do not use the internal docker-desktop WSL CLI.
 - Use a dedicated disposable project and the official base matching the overlay. Supply pinned images, unique resource names and synthetic credentials through the local environment. Keep effective configuration and secret values out of repo files and logs.
 - Check the effective Compose configuration and actual bindings. Publish only the gateway and Mailpit UI on IPv4 loopback. Keep PostgreSQL unpublished and internal services on the isolated project network.
 - Initialize the database and required private schema before dependent REST services. Apply schema.prototype.sql only to the verified disposable B2 database with its appropriate provider initialization. Reuse an existing initialized test database only after verifying its identity and schema.
