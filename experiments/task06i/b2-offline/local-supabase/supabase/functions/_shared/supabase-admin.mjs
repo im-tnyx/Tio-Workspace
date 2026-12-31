@@ -80,14 +80,14 @@ export class LocalSupabaseAuthAdmin {
         typeof email !== 'string' || !email.trim()) throw fail('invalid_operation_binding');
     const expectedEmail = emailKey(email);
     const before = await this.getById(userId);
-    if (before.email !== expectedEmail) throw fail('admin_identity_mismatch');
-    if (before.provisional !== provisional) throw fail('admin_lifecycle_mismatch');
+    if (before.id !== userId || before.email !== expectedEmail) throw fail('admin_identity_mismatch');
+    if (before.appMetadata.b2_provisional !== provisional) throw fail('admin_lifecycle_mismatch');
     const updated = this.#user(await this.#request('PUT', `/admin/users/${userId}`, {
       password,
       ...(provisional ? { email_confirm: true } : {}),
       app_metadata: { ...before.appMetadata, b2_provisional: false, b2_operation_id: operationId },
     }));
-    if (updated.id !== userId || updated.email !== expectedEmail || updated.provisional ||
+    if (updated.id !== userId || updated.email !== expectedEmail || updated.appMetadata.b2_provisional !== false ||
         updated.operationId !== operationId) throw fail('admin_identity_mismatch');
     return updated.id;
   }
