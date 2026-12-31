@@ -86,3 +86,8 @@ When a decision changes, update the relevant requirements/architecture/security/
 ---
 
 [← Documentation hub](00-INDEX.md) · [ADR template →](16-ADR-TEMPLATE.md)
+
+## ADR-017 provider compatibility refinement — 2026-12-31
+
+
+**Owner-approved provider compatibility refinement (2026-12-31):** Signup password enrollment and password reset require **8–64 Unicode code points and at most 72 UTF-8 bytes**. Both limits apply independently. Preserve exact input: no trimming, normalization, truncation or added complexity rules. Reject ill-formed Unicode rather than silently encoding replacement characters. Show clear validation feedback before dispatch; local validation errors preserve the purpose-bound grant for correction without renewing its server expiry. Trusted server validation must precede grant consumption and Admin mutation. Existing-account password sign-in has no new enrollment/reset restriction. The pinned provider checks its maximum using Go `len(password)` (bytes) and minimum using Unicode rune count: [provider source](https://github.com/supabase/auth/blob/0725a1d90cd9fbbb2a26f3baf18afd400a436f66/internal/api/password.go). This is an approved policy refinement and development-only implementation scope, not hosted evidence or release authorization.

@@ -3,6 +3,7 @@ import { Alert, AppState, BackHandler, Keyboard, Platform } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { AuthPreviewPage } from '@/shared/ui/AuthPreviewPage';
 import { copy } from '@/shared/i18n/en';
+import { validNewPassword } from '@/shared/utils/passwordPolicy';
 import {
   canContinueAuthPreview, nextAuthPreviewStep, previousAuthPreviewStep,
 } from '../authPreviewSteps';
@@ -123,6 +124,11 @@ export function AuthPreviewFlow({ mode, onExit, initialEmail = '', onEnrollment 
       : step === 'reset-otp' ? resetCode
       : step === 'new-password' ? newPassword : password;
     if (!canContinueAuthPreview(step, value)) return;
+    if (auth && (step === 'new-password' || step === 'password' && mode === 'sign-up') &&
+        !validNewPassword(value)) {
+      Alert.alert('Check password', 'Use 8–64 Unicode characters and at most 72 UTF-8 bytes. Your input is kept exactly as entered.');
+      return;
+    }
 
     if (auth) {
       const generation = viewGeneration.current;

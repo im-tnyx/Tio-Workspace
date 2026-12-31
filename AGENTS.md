@@ -5,7 +5,7 @@
 | Field | Value |
 |---|---|
 | Applies to | All human and AI contributors operating in `im-tnyx/Tio-Workspace` |
-| Project stage | **Phase 1.1 Expo mock shell merged** via PR #11 (2026-11-15); no real Auth, workout database, deployment or release; later slices require separate owner approval |
+| Project stage | Phase 1.1 mock shell and **development-only B2 Auth** (PR #68) merged; verification receipt PR #69 merged. Hosted Auth acceptance, workout database and production release remain gated. |
 | Maintainer authority | Repository owner makes scope, privacy, security, implementation and merge decisions |
 | Canonical references | [Docs hub](docs/00-INDEX.md), [decision register](docs/09-DECISIONS.md), [architecture](docs/02-SYSTEM-ARCHITECTURE.md) |
 | Continuity pointer | [`.ai/current.md`](.ai/current.md); never assume this is current without checking GitHub |
@@ -85,13 +85,13 @@ Keep all phase, privacy and approval safeguards. Never import another Tio produc
 ## 7. Module ownership and visual safety (merged mock shell + future data features)
 
 
-**Architecture v2.1 is the owner's final source-organization choice, not implementation authorization.** Follow the [complete tree and import matrix](docs/10-REPOSITORY-STRUCTURE.md): `src/app/` routes/layouts and root providers only; `src/features/<name>/` owns business modules; `src/platform/` owns shared technical services; `src/shared/` holds genuinely reusable non-business UI/theme/utils; `src/bootstrap/` is optional wiring. **Existing Phase 1.1 paths:** `src/app/`, `src/features/`, `src/shared/` and `src/bootstrap/` (mock-only routing/UI). **Future/not implemented:** `src/platform/` Auth, encrypted database, account binding and key services. Do not interpret the merged UI shell as approval for these modules.
+**Architecture v2.1 is the owner's final source-organization choice, not implementation authorization.** Follow the [complete tree and import matrix](docs/10-REPOSITORY-STRUCTURE.md): `src/app/` routes/layouts and root providers only; `src/features/<name>/` owns business modules; `src/platform/` owns shared technical services; `src/shared/` holds genuinely reusable non-business UI/theme/utils; `src/bootstrap/` is optional wiring. PR #68 adds development-only Auth transport/session binding under `src/platform/auth/` and injected onboarding services. Production binding, encrypted database and key services remain unimplemented and gated.
 
 - **Feature ownership:** each feature `domain/` owns pure models, domain rules and repository interfaces; its `data/` owns SQL repository implementations. `platform/database/` owns SQLite connection, migrations and the **single-account installation binding/lock lifecycle**, not workout-specific queries. It must not expose a multi-account switch flow.
 - **Thin UI:** feature screens/components/hooks and Expo Router files must never import `expo-sqlite`, Supabase SDK or SecureStore directly. UI consumes injected feature-facing interfaces or application services.
 - **Cross-feature boundaries:** never deep-import `features/other-feature/*` internals. Interact through explicit public `index.ts` exports or separately approved shared contracts. `platform/` and `shared/` may not import feature internals.
 - **Pragmatic layering:** add optional feature `application/` use cases for significant multi-repository orchestration, transactions, workout start/finish or recovery. Complex domain rules must not live inside React hooks. No mandatory empty layers, npm package per feature or premature monorepo.
-- **Phase 1.1 mock code exists:** TypeScript, ESLint, routes and preview components are merged; no real Auth/data modules are authorized yet. Domain must remain free of React Native/Expo/SQL/Supabase dependencies when later implemented.
+- TypeScript, ESLint, routes, preview components and the separately approved development-only B2 Auth slice are merged. Hosted/release Auth and workout storage need their own acceptance and authorization. Domain must remain free of React Native/Expo/SQL/Supabase dependencies.
 - **Preserve privacy:** local workout writes are authoritative and cannot be blocked by remote availability. Encryption, Auth/session policy, backup/sync, schemas and AI integrations remain separately gated. No speculative services or backend.
 
 - **Non-visual refactors may not redesign UI.** Preserve observed layout, spacing, text sizes, theme values, interactions and navigation unless the task explicitly approves a visual change.
