@@ -6,7 +6,7 @@
 |---|---|
 | Status | **H6-C1 Gate 2 MERGED · Gate 3A MERGED · Gate 3B TEMP PASS for HOOK-01/02, SESSION-01 and BYPASS-01/02.** Canonical hosted verification **5/18** since [PR #59](https://github.com/im-tnyx/Tio-Workspace/pull/59). Immediate access-token invalidation and atomic conditional deletion **UNVERIFIED**. Further LIVE **BLOCKED**. Production Real Auth **STRICT NO-GO**. |
 | Active Task | [Managed Supabase native Auth contract](tasks/auth/b2-native-auth-contract.md). PR #70/#71 merged; PR #72 rejection closeout awaiting formal review. |
-| Active Scope / Owner | Codex root, proposed product-contract amendment only. Explicit owner acceptance precedes implementation; P1 remains open. |
+| Active Scope / Owner | Codex root, owner-approved native Auth contract closeout. Local-only implementation follows contract merge; native abuse controls remain a release gate and P1 remains open. |
 | Last H3 follow-up commit | Codex root / approved feature HEAD `8ab4c0e2fc80e940f94d1bee443db8fad0f82efc` (historical PR #45 head, not a mutable current-HEAD pointer). |
 | Branch | docs/06i-b2-native-auth-contract from verified main 936bb9ecebbfb8ce813bcf0229ec32ecbe8e4f6b. |
 | Verified runtime merge | [PR #61](https://github.com/im-tnyx/Tio-Workspace/pull/61) merged at `106af0686739d69c4152023a51a34a4c90e43fdf`, approved 13-file runtime SHA-256 `f2e78956ba53e6dbc5f96429b5c380a8ed447a06145df43f82ce35d4d064488d`. PR #62 merged trust hardening at `bfff671d0b36a445bdee592a6e5b2124fd675779`. A merged runtime does not authorize a new trust installation or hosted run. |
