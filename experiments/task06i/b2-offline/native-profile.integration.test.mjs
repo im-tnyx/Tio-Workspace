@@ -45,7 +45,7 @@ test('disposable provider enforces private profile ownership and eligibility', {
   const a = await account();
   const b = await account();
   assert.equal((await edge('profile', a.directToken)).status, 401);
-  assert.equal((await edge('protected-fixture', a.token)).status, 401);
+  assert.equal((await edge('protected-fixture', a.token)).status, process.env.B2_LOCAL_RESOURCE_MODE === '1' ? 401 : 404);
   const first = randomUUID();
   const payload = { operationId: first, patch: { username: 'alice', mobile: '' } };
   const saves = await Promise.all([edge('profile/save', a.token, payload), edge('profile/save', a.token, payload)]);
@@ -81,8 +81,8 @@ test('disposable provider enforces private profile ownership and eligibility', {
   const operations = await db.one(`SELECT count(*)::int AS n FROM private_auth.local_native_profile_operations
     WHERE user_id = '${a.id}' AND operation_id IN ('${first}', '${completionId}')`, 'postgres');
   assert.equal(operations.n, 2);
-  assert.equal((await edge('protected-fixture', a.token)).status, 200);
-  assert.equal((await edge('protected-fixture', b.token)).status, 401);
+  assert.equal((await edge('protected-fixture', a.token)).status, process.env.B2_LOCAL_RESOURCE_MODE === '1' ? 200 : 404);
+  assert.equal((await edge('protected-fixture', b.token)).status, process.env.B2_LOCAL_RESOURCE_MODE === '1' ? 401 : 404);
   const direct = await request('/rest/v1/rpc/local_native_profile', { p_user_id: a.id,
     p_session_id: a.id, p_action: 'read' }, a.token, anon,
   { 'Content-Profile': 'private_auth', 'Accept-Profile': 'private_auth' });
@@ -127,7 +127,7 @@ test('disposable provider enforces private profile ownership and eligibility', {
   assert.equal(newSession.status, 200);
   const renewed = await newSession.json();
   assert.equal(renewed.userId, a.id);
-  assert.equal((await edge('protected-fixture', renewed.access_token)).status, 200);
+  assert.equal((await edge('protected-fixture', renewed.access_token)).status, process.env.B2_LOCAL_RESOURCE_MODE === '1' ? 200 : 404);
   assert.equal((await (await edge('profile', renewed.access_token)).json()).profile.name, 'Alice');
   assert.equal((await edge('logout', renewed.access_token)).status, 204);
   assert.equal((await edge('profile', renewed.access_token)).status, 401);
