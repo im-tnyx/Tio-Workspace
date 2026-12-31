@@ -97,7 +97,7 @@ test('disposable provider enforces private profile ownership and eligibility', {
   const appName = `b2-revision-${randomUUID()}`;
   const revision = db.exec(`SET LOCAL application_name = '${appName}';
     SELECT revision FROM private_auth.local_native_authorization_revisions WHERE user_id = '${a.id}' FOR UPDATE;
-    SELECT pg_sleep(3);
+    SELECT pg_sleep(8);
     UPDATE private_auth.local_native_authorization_revisions SET revision = revision + 1 WHERE user_id = '${a.id}'`);
   let locked = false;
   for (let i = 0; i < 40; i++) {
@@ -108,7 +108,18 @@ test('disposable provider enforces private profile ownership and eligibility', {
   }
   assert.equal(locked, true, 'revision transaction acquired lock');
   const racingWrite = edge('profile/save', a.token, { operationId: randomUUID(), patch: { name: 'Race' } });
-  await revision;
+  let requestBlocked = false;
+  try {
+    for (let i = 0; i < 100; i++) {
+      const state = await db.one(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND query ILIKE '%local_native_profile%') AS blocked`, 'postgres');
+      if (state.blocked) { requestBlocked = true; break; }
+      await delay(50);
+    }
+  } finally {
+    await revision;
+  }
+  assert.equal(requestBlocked, true, 'profile RPC reached the revision lock before the update committed');
   assert.equal((await racingWrite).status, 401, 'stale revision cannot write after revocation commits');
   assert.equal((await edge('profile', a.token)).status, 401, 'revision invalidates existing admission');
   assert.equal((await edge('profile', b.token)).status, 200, 'revision is account scoped');
