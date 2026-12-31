@@ -48,6 +48,15 @@ export class LocalSupabaseRpcStore {
   async removeApplicationSession({ userId, sessionId }) {
     return this.#rpc('remove_local_native_session', { p_user_id: userId, p_session_id: sessionId });
   }
+  async #profile({ userId, sessionId }, action, operationId = null, patch = null) {
+    return this.#rpc('local_native_profile', { p_user_id: userId, p_session_id: sessionId,
+      p_action: action, p_operation_id: operationId, p_patch: patch });
+  }
+  async readNativeProfile(identity) { return this.#profile(identity, 'read'); }
+  async saveNativeProfile(identity, { operationId, patch }) { return this.#profile(identity, 'save', operationId, patch); }
+  async completeNativeProfile(identity, { operationId }) { return this.#profile(identity, 'complete', operationId); }
+  async readNativeProfileOperation(identity, { operationId }) { return this.#profile(identity, 'operation', operationId); }
+  async nativeProfileEligible(identity) { return this.#profile(identity, 'check'); }
   async reserveNativeOtp(email, purpose) {
     return this.#rpc('reserve_local_native_otp', { p_email: email, p_purpose: purpose });
   }

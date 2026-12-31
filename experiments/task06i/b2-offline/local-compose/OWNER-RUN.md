@@ -43,3 +43,9 @@ node --test experiments/task06i/b2-offline/native-auth-broker.integration.test.m
 ~~~
 
 Credential workflows keep only a short-lived sealed access token. Completion removes the ciphertext and revokes its provider session. The fixture installs a local pg_cron job that clears up to 100 expired verified workflows each minute. It clears sealed credentials and handle digests. Provider logout is separate. Complete exclusive Compose disposal to remove the scheduled job and all synthetic provider state. Resume an abandoned confirmed signup via the existing recovery flow with a fresh provider verification. Operator reconciliation of quarantined workflows remains acceptance work.
+
+## Profile eligibility fixture
+
+For the local profile experiment only, also apply `native-profile.local-fixture.sql` after the native broker fixture and before REST startup. Run `node --test experiments/task06i/b2-offline/native-profile.test.mjs experiments/task06i/b2-offline/native-profile.integration.test.mjs` with the existing opt-in provider and database identity settings. A skip is not provider evidence. Never apply this fixture to hosted or production databases.
+
+The setup API returns the first missing cloud field and keeps mobile optional. Each save and completion has a caller-generated operation UUID. If a response is uncertain, use the operation readback endpoint with that UUID before retrying. The record is scoped to the authenticated provider UUID; each request also requires a currently validated and privately admitted provider session. The protected fixture checks server eligibility only. It does not open Home or establish device key or encrypted-store readiness. The local fixture's sex values and mobile format are provisional; they are not production policy.
