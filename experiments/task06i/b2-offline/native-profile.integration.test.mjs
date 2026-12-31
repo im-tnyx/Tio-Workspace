@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createPsqlTransport } from './postgres-store.mjs';
 
 const origin = 'http://127.0.0.1:55821';
@@ -47,9 +48,11 @@ test('disposable provider enforces private profile ownership and eligibility', {
   assert.equal((await edge('protected-fixture', a.token)).status, 401);
   const first = randomUUID();
   const payload = { operationId: first, patch: { username: 'alice', mobile: '' } };
-  const save = await edge('profile/save', a.token, payload);
-  assert.equal(save.status, 200);
-  assert.equal((await save.json()).stage, 'name');
+  const saves = await Promise.all([edge('profile/save', a.token, payload), edge('profile/save', a.token, payload)]);
+  assert.deepEqual(saves.map(response => response.status), [200, 200]);
+  const saveBodies = await Promise.all(saves.map(response => response.json()));
+  assert.deepEqual(saveBodies[0], saveBodies[1]);
+  assert.equal(saveBodies[0].stage, 'name');
   assert.equal((await (await edge('profile', a.token)).json()).stage, 'name');
   assert.equal((await edge('profile/complete', a.token, { operationId: randomUUID() })).status, 401);
   assert.equal((await edge('profile/save', a.token, { operationId: randomUUID(), patch: { dob: '2023-02-29' } })).status, 401);
@@ -67,7 +70,17 @@ test('disposable provider enforces private profile ownership and eligibility', {
   assert.equal(saveRest.status, 200);
   assert.equal((await saveRest.json()).stage, 'completion');
   const completionId = randomUUID();
-  assert.equal((await (await edge('profile/complete', a.token, { operationId: completionId })).json()).eligible, true);
+  const completions = await Promise.all([
+    edge('profile/complete', a.token, { operationId: completionId }),
+    edge('profile/complete', a.token, { operationId: completionId }),
+  ]);
+  assert.deepEqual(completions.map(response => response.status), [200, 200]);
+  const completionBodies = await Promise.all(completions.map(response => response.json()));
+  assert.deepEqual(completionBodies[0], completionBodies[1]);
+  assert.equal(completionBodies[0].eligible, true);
+  const operations = await db.one(`SELECT count(*)::int AS n FROM private_auth.local_native_profile_operations
+    WHERE user_id = '${a.id}' AND operation_id IN ('${first}', '${completionId}')`, 'postgres');
+  assert.equal(operations.n, 2);
   assert.equal((await edge('protected-fixture', a.token)).status, 200);
   assert.equal((await edge('protected-fixture', b.token)).status, 401);
   const direct = await request('/rest/v1/rpc/local_native_profile', { p_user_id: a.id,
@@ -79,8 +92,24 @@ test('disposable provider enforces private profile ownership and eligibility', {
     has_table_privilege('authenticated', 'private_auth.local_native_profile_operations', 'SELECT') AS operation_read,
     (SELECT relrowsecurity FROM pg_class WHERE oid = 'private_auth.local_native_profiles'::regclass) AS rls`, 'postgres');
   assert.deepEqual(facts, { client_read: false, operation_read: false, rls: true });
-  await db.exec(`UPDATE private_auth.local_native_authorization_revisions SET revision = revision + 1
-    WHERE user_id = '${a.id}'`);
+  // Hold the revision row before dispatch. The blocked request must re-check
+  // the committed revision before it may change a profile.
+  const appName = `b2-revision-${randomUUID()}`;
+  const revision = db.exec(`SET LOCAL application_name = '${appName}';
+    SELECT revision FROM private_auth.local_native_authorization_revisions WHERE user_id = '${a.id}' FOR UPDATE;
+    SELECT pg_sleep(3);
+    UPDATE private_auth.local_native_authorization_revisions SET revision = revision + 1 WHERE user_id = '${a.id}'`);
+  let locked = false;
+  for (let i = 0; i < 40; i++) {
+    const state = await db.one(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+      WHERE application_name = '${appName}' AND wait_event = 'PgSleep') AS locked`, 'postgres');
+    if (state.locked) { locked = true; break; }
+    await delay(50);
+  }
+  assert.equal(locked, true, 'revision transaction acquired lock');
+  const racingWrite = edge('profile/save', a.token, { operationId: randomUUID(), patch: { name: 'Race' } });
+  await revision;
+  assert.equal((await racingWrite).status, 401, 'stale revision cannot write after revocation commits');
   assert.equal((await edge('profile', a.token)).status, 401, 'revision invalidates existing admission');
   assert.equal((await edge('profile', b.token)).status, 200, 'revision is account scoped');
   const newSession = await edge('sign-in', anon, { email: a.email, password: a.password });
@@ -88,6 +117,7 @@ test('disposable provider enforces private profile ownership and eligibility', {
   const renewed = await newSession.json();
   assert.equal(renewed.userId, a.id);
   assert.equal((await edge('protected-fixture', renewed.access_token)).status, 200);
+  assert.equal((await (await edge('profile', renewed.access_token)).json()).profile.name, 'Alice');
   assert.equal((await edge('logout', renewed.access_token)).status, 204);
   assert.equal((await edge('profile', renewed.access_token)).status, 401);
 });

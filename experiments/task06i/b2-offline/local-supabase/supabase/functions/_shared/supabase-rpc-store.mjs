@@ -33,6 +33,10 @@ export class LocalSupabaseRpcStore {
         signal: AbortSignal.timeout(10_000),
       });
     } catch { throw new Error('rpc_outcome_indeterminate'); }
+    // A gateway timeout or server error can arrive after PostgreSQL committed.
+    // Do not describe that outcome as a definite rejection to the caller.
+    if (response.status === 408 || response.status === 429 || response.status >= 500)
+      throw new Error('rpc_outcome_indeterminate');
     if (!response.ok) throw new Error('rpc_request_rejected');
     try {
       const body = await response.json();

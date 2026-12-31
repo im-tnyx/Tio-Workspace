@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createNativeProfile } from './local-supabase/supabase/functions/_shared/native-profile.mjs';
 import { createNativeBrokerHttpHandler } from './local-supabase/supabase/functions/_shared/edge-http.mjs';
+import { LocalSupabaseRpcStore } from './local-supabase/supabase/functions/_shared/supabase-rpc-store.mjs';
 
 const userId = '10000000-1000-4000-8000-100000000000';
 const sessionId = '20000000-1000-4000-8000-100000000000';
@@ -93,4 +94,18 @@ test('uncertain dispatched save can be identified by operation readback without 
   assert.deepEqual(await profile.operation('password-admitted', { operationId: op }),
     { operationId: op, stage: 'name' });
   assert.equal(writes, 1);
+});
+
+test('an RPC gateway error after a dispatched profile write is indeterminate', async () => {
+  for (const status of [408, 429, 500, 502, 504]) {
+    let calls = 0;
+    const store = new LocalSupabaseRpcStore({ url: 'http://127.0.0.1:55821',
+      serviceKey: 'synthetic-service-key-32-characters', fetchImpl: async () => {
+        calls++;
+        return new Response(null, { status });
+      } });
+    await assert.rejects(store.saveNativeProfile(identity, { operationId: op, patch: { username: 'alice' } }),
+      /rpc_outcome_indeterminate/);
+    assert.equal(calls, 1);
+  }
 });

@@ -58,8 +58,8 @@ jobs:
             experiments/task06i/b2-offline/native-profile.test.mjs \
             | tee "$RUNNER_TEMP/b2-deterministic.tap"
           # Explicit discovery contract: update alongside intentional test additions.
-          grep -Fx '# tests 34' "$RUNNER_TEMP/b2-deterministic.tap"
-          grep -Fx '# pass 34' "$RUNNER_TEMP/b2-deterministic.tap"
+          grep -Fx '# tests 35' "$RUNNER_TEMP/b2-deterministic.tap"
+          grep -Fx '# pass 35' "$RUNNER_TEMP/b2-deterministic.tap"
           for outcome in fail cancelled skipped todo; do
             grep -Fx "# $outcome 0" "$RUNNER_TEMP/b2-deterministic.tap"
           done
