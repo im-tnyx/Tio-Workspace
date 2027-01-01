@@ -165,6 +165,8 @@ For every actionable finding, give **severity, exact file/line when available, c
 
 ## 12. Git, PR, merge and post-merge discipline
 
+- **Owner decision effective 2027-01-01 until further instruction.** Mandatory formal GitHub approval from `im-tio` is suspended. Pending `im-tio` or supplemental Copilot review alone does not block an otherwise accepted PR. Keep recorded review, applicable independent security acceptance, mandatory CI, exact-HEAD App attribution guard, blocking-finding resolution, all live protection rules and separate owner authorization to merge. Historical review receipts and ruleset snapshots retain their original meaning. Never change or bypass Main Protection to implement this decision.
+
 - Before editing: inspect branch, diff and unrelated changes; avoid destructive cleanup and unrelated modifications.
 - Prefer focused branches (`docs/...`, `feat/...`, `fix/...`), conventional readable commits and the [PR template](.github/PULL_REQUEST_TEMPLATE.md).
 - PR description must state **why, scope, changed paths, privacy/architecture effect, verification, skipped checks, risks, reviewer questions and rollback**. Link issues and accepted decisions.

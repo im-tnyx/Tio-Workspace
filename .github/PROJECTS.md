@@ -6,6 +6,8 @@
 
 ## Ownership and authority
 
+From 2027-01-01, apply the [current review decision](../AGENTS.md#12-git-pr-merge-and-post-merge-discipline). Pending formal `im-tio` or supplemental Copilot review alone does not justify Blocked. Record only evidenced approval decisions. Preserve prior classifications and historical reviews in their original context.
+
 - Repository: `im-tnyx/Tio-Workspace`; default branch: `main`.
 - Personal Project: [Project #6](https://github.com/users/im-tnyx/projects/6); owner: `im-tnyx`.
 - The owner controls scope, acceptance, permissions, configuration and security decisions. The authorized implementation owner maintains tracking; independent reviewers inspect and report.

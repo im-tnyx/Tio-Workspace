@@ -5,6 +5,8 @@
 
 ## Verified activation — 2026-11-16
 
+The review counts and individual approvals below describe historical events. For current review requirements follow the [2027-01-01 owner decision](../AGENTS.md#12-git-pr-merge-and-post-merge-discipline) and verify live Main Protection. The exact-HEAD guard and owner-controlled environment procedure remain mandatory.
+
 - PR #17 merged into `main` at squash commit `fdc33d719975940058018dd283c7e9b4915c0286`.
 - Live `Main Protection` ruleset `27218050` is active, strict, and requires **only** `Commit attribution guard` from GitHub App ID `5032971`; one approving review, stale-approval dismissal and review-thread resolution remain enabled.
 - Disposable [PR #19](https://github.com/im-tnyx/Tio-Workspace/pull/19) verified an App-owned success on clean HEAD `8e228f7f0800a5b848c492b7a95a9f1cd7042395`.

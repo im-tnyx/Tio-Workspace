@@ -6,6 +6,8 @@
 
 ## 🧭 Delivery path
 
+The [owner decision of 2027-01-01](../AGENTS.md#12-git-pr-merge-and-post-merge-discipline) suspends mandatory formal `im-tio` GitHub approval until further instruction. Do not wait solely for that review or supplemental Copilot feedback. Record an independent assessment where required and resolve blocking findings. Verify mandatory CI, App-owned attribution on the exact HEAD, live branch rules and explicit owner authorization for this merge. A pending review stays pending in the record.
+
 ```mermaid
 flowchart LR
   A["Issue / ADR"] --> B["Topic branch"]
