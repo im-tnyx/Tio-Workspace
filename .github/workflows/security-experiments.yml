@@ -55,13 +55,14 @@ jobs:
             experiments/task06i/b2-offline/offline-auth.test.mjs \
             experiments/task06i/b2-offline/supabase-provider.test.mjs \
             experiments/task06i/b2-offline/native-auth-broker.test.mjs \
+            experiments/task06i/b2-offline/native-otp.test.mjs \
             experiments/task06i/b2-offline/native-profile.test.mjs \
             experiments/task06i/b2-offline/native-resource.test.mjs \
             experiments/task06i/b2-offline/native-storage.test.mjs \
             | tee "$RUNNER_TEMP/b2-deterministic.tap"
           # Explicit discovery contract: update alongside intentional test additions.
-          grep -Fx '# tests 47' "$RUNNER_TEMP/b2-deterministic.tap"
-          grep -Fx '# pass 47' "$RUNNER_TEMP/b2-deterministic.tap"
+          grep -Fx '# tests 55' "$RUNNER_TEMP/b2-deterministic.tap"
+          grep -Fx '# pass 55' "$RUNNER_TEMP/b2-deterministic.tap"
           for outcome in fail cancelled skipped todo; do
             grep -Fx "# $outcome 0" "$RUNNER_TEMP/b2-deterministic.tap"
           done

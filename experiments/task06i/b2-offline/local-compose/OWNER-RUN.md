@@ -25,6 +25,16 @@ These checks cover the local source, state transitions and stubbed provider cont
 
 Use the [B2 review record](../../../../.ai/tasks/auth/local-20261204-task06i-b2-offline-auth.md) for the scope and tested results. Hosted integration, database deployment, real email and release activation require their own approvals.
 
+## Native OTP controls
+
+Use the [task record](../../../../.ai/tasks/auth/b2-native-otp-abuse-enforcement.md) for the six independent decisions. The deterministic file is `native-otp.test.mjs`. Keep the opt-in test separate.
+
+1. Verify the clean task head, approved daemon and original six pins. Use a fresh, empty Mailpit and the broker settings below. Keep Storage off. Check private networking, unpublished PostgreSQL, actual loopback bindings, database identity and exclusive project ownership before any synthetic request.
+2. Apply the prototype and broker fixtures in the order below. The preserved six-service procedure can retain the accepted profile and resource fixtures. Check the running Auth settings for six digits, 600 seconds, 60-second frequency, email confirmation and Mailpit. Do not change the clock, provider tables, gateway routes or quotas.
+3. For the separate restart observation, establish a fifth confirmed failure using only an application fixture with an old send. Verify suppression, restart just the verified project Functions container by its full ID, confirm a new start time and check suppression for the opposite purpose. Require the same private row, attempt count and cooldown deadline with no extra send. No database restart is implied.
+4. With the existing local database identity, psql and anon settings, set `B2_LOCAL_NATIVE_OTP_PROOF=1` for this run only. Run `node --test --test-reporter=tap experiments/task06i/b2-offline/native-otp.integration.test.mjs`. The runner needs no service key. Allow about twelve minutes. It uses synthetic private ledger clocks and real elapsed provider time. Six Mailpit messages cover signup and recovery on separate in-window and expired challenges. Each code is submitted once. Only aggregate outstanding-token counts are read from Auth. No guessing or replay against the provider.
+5. Require seven passes with zero skips, an independent privilege and identity readback, and the separate restart observation. A generic acknowledgement or gateway denial cannot establish a provider control. Keep sanitized results privately. Verify the same daemon, full IDs, labels, images, exclusive mounts and private network before scoped disposal. Verify no project resources remain. Never prune shared resources.
+
 ## Native broker lifecycle test
 
 For the disposable native broker run, apply [the broker fixture](../native-broker.local-fixture.sql) after the base prototype schema and before starting dependent services. Keep the original approved image pins and the same isolated network. Add these settings to the existing synthetic environment.
