@@ -8,7 +8,7 @@
 |---|---|
 | Status | **H6-C1 Gate 2 MERGED · Gate 3A MERGED · Gate 3B TEMP PASS for HOOK-01/02, SESSION-01 and BYPASS-01/02.** Canonical hosted verification **5/18** since [PR #59](https://github.com/im-tnyx/Tio-Workspace/pull/59). Immediate access-token invalidation and atomic conditional deletion **UNVERIFIED**. Further LIVE **BLOCKED**. Production Real Auth **STRICT NO-GO**. |
 | Active Task | [Local B2 device binding and encrypted store](tasks/auth/b2-device-binding-encrypted-store.md), in parallel with [B1 Native Auth security reconciliation](tasks/auth/b1-native-security-reconciliation.md). |
-| Active Scope / Owner | Codex root, synthetic development harness only. Home remains locked. Native acceptance pending. B1 LIVE remains frozen. Native abuse controls remain a release gate and P1 remains open. |
+| Active Scope / Owner | Codex root, synthetic development harness only. Android emulator proof accepted within scope. iOS and full native acceptance pending. Home remains locked. B1 LIVE remains frozen. Native abuse controls remain a release gate and P1 remains open. |
 | Last H3 follow-up commit | Codex root / approved feature HEAD `8ab4c0e2fc80e940f94d1bee443db8fad0f82efc` (historical PR #45 head, not a mutable current-HEAD pointer). |
 | Branch | tnyx/06i-b2-device-binding-encrypted-store from main 606095e0faad9a9ae04e23e3418d7f8ab1c0573a. |
 | Verified runtime merge | [PR #61](https://github.com/im-tnyx/Tio-Workspace/pull/61) merged at `106af0686739d69c4152023a51a34a4c90e43fdf`, approved 13-file runtime SHA-256 `f2e78956ba53e6dbc5f96429b5c380a8ed447a06145df43f82ce35d4d064488d`. PR #62 merged trust hardening at `bfff671d0b36a445bdee592a6e5b2124fd675779`. A merged runtime does not authorize a new trust installation or hosted run. |

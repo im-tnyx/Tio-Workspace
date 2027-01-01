@@ -7,6 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 import { openDatabaseAsync } from 'expo-sqlite';
 import { createLocalAuthTransport } from '../../../src/platform/auth/localAuthTransport';
 import { localAuthConfig } from '../../../src/platform/auth/localAuthConfig';
+import { localBindingKey } from '../../../src/platform/auth/boundSessionStorage';
 
 const stageKey = 'tnyx.local-native-b2.probe';
 const options = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -26,13 +27,19 @@ async function assertEncrypted() {
   const file = new File(Paths.document, name);
   requireProof(file.size >= 512);
   const handle = file.open();
-  try { requireProof(!new TextDecoder().decode(await handle.readBytes(16)).startsWith('SQLite format 3')); }
-  finally { await handle.close(); }
-  const db = await openDatabaseAsync(name, { useNewConnection: true }, Paths.document.uri);
   try {
-    requireProof((await db.getFirstAsync<{ cipher_version: string }>('PRAGMA cipher_version'))?.cipher_version);
-    await denied(() => db.getFirstAsync('SELECT count(*) FROM sqlite_master'), /not a database|SQLITE_NOTADB/i);
-  } finally { await db.closeAsync(); }
+    const header = await handle.readBytes(16);
+    requireProof(header.length === 16 && !new TextDecoder().decode(header).startsWith('SQLite format 3'));
+  }
+  finally { await handle.close(); }
+  for (const wrongKey of [false, true]) {
+    const db = await openDatabaseAsync(name, { useNewConnection: true }, Paths.document.uri);
+    try {
+      requireProof((await db.getFirstAsync<{ cipher_version: string }>('PRAGMA cipher_version'))?.cipher_version);
+      if (wrongKey) await db.execAsync("PRAGMA key = 'intentionally-wrong-synthetic-control'");
+      await denied(() => db.getFirstAsync('SELECT count(*) FROM sqlite_master'), /not a database|SQLITE_NOTADB/i);
+    } finally { await db.closeAsync(); }
+  }
 }
 
 async function proof() {
@@ -41,7 +48,8 @@ async function proof() {
   requireProof(config?.nativeBroker && process.env.EXPO_PUBLIC_B2_DEVICE_PROBE === '1');
   const client = createLocalAuthTransport(config.url, config.key, true);
   const previous = await SecureStore.getItemAsync(stageKey, options);
-  if (previous === 'finished') {
+  const file = new File(Paths.document, 'b2-device-v1.db');
+  if (previous === 'retained') {
     stage = 'RETAINED';
     await denied(() => client.verifyOfflineDevice());
     await assertEncrypted();
@@ -72,12 +80,17 @@ async function proof() {
     console.info('B2_PROOF_REVALIDATE_LOCK_PASS');
     return;
   }
-  requireProof(previous === null && !new File(Paths.document, 'b2-device-v1.db').exists);
+  const mismatch = previous === 'finished';
+  const orphan = previous === null && file.exists;
+  requireProof(previous === null || mismatch);
+  const original = await SecureStore.getItemAsync(localBindingKey, options);
+  requireProof(mismatch ? !!original && file.exists : original === null);
   await denied(() => client.verifyOfflineDevice());
   const email = 'device-' + randomUUID() + '@example.invalid';
   const password = 'Synthetic-' + randomUUID();
-  stage = 'ENROLL';
+  stage = 'REQUEST';
   await client.edge('/signup/request', { email });
+  stage = 'MAIL';
   let code: string | undefined;
   for (let n = 0; n < 40 && !code; n++) {
     const mail = 'http://127.0.0.1:55824/api/v1/';
@@ -91,13 +104,28 @@ async function proof() {
     if (!code) await new Promise(resolve => setTimeout(resolve, 250));
   }
   requireProof(code);
+  stage = 'VERIFY';
   const { grantId } = await client.edge('/signup/verify', { email, code });
   requireProof(typeof grantId === 'string');
+  stage = 'ENROLL';
   await client.edge('/signup/enroll', { email, grantId, password });
-  stage = 'INCOMPLETE';
+  if (mismatch || orphan) {
+    stage = mismatch ? 'MISMATCH' : 'ORPHAN';
+    // The operator also requires the transport's successful rejected-session
+    // logout event from this exact process, ruling out a failed password login.
+    await denied(() => client.signIn(email, password), /^request_rejected$/);
+    requireProof(await SecureStore.getItemAsync(localBindingKey, options) === original);
+    await denied(() => client.verifyOfflineDevice());
+    await assertEncrypted();
+    if (mismatch) await SecureStore.setItemAsync(stageKey, 'retained', options);
+    console.info(mismatch ? 'B2_PROOF_MISMATCH_PASS' : 'B2_PROOF_ORPHAN_PASS');
+    return;
+  }
+  stage = 'SIGNIN';
   await client.signIn(email, password);
+  stage = 'INCOMPLETE';
   await denied(() => client.verifyDevice());
-  requireProof(!new File(Paths.document, 'b2-device-v1.db').exists);
+  requireProof(!file.exists);
   stage = 'PROFILE';
   const base = config.url + '/functions/v1/b2-auth/native/';
   async function post(path: string, payload: object, bearer: string) {
