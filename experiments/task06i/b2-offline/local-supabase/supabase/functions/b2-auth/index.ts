@@ -8,6 +8,7 @@ import { createNativeCredentialWorkflows } from '../_shared/native-credential-wo
 import { createNativeProfile } from '../_shared/native-profile.mjs';
 import { createLocalResourceStore, createNativeResource } from '../_shared/native-resource.mjs';
 import { createNativeStorage } from '../_shared/native-storage.mjs';
+import { createLocalDeliveryHook } from '../_shared/native-delivery.mjs';
 
 const url = Deno.env.get('SUPABASE_URL');
 const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -45,7 +46,15 @@ if (Deno.env.get('B2_LOCAL_NATIVE_BROKER_MODE') === '1') {
   const storage = storageMode === '1' ? createNativeStorage({ broker, anonKey,
     brokerKey: Deno.env.get('B2_STORAGE_BROKER_KEY'), ioKey: Deno.env.get('B2_STORAGE_IO_KEY'),
   }) : undefined;
-  Deno.serve(createNativeBrokerHttpHandler(broker, workflows, profile, resource, storage));
+  const deliveryMode = Deno.env.get('B2_LOCAL_DELIVERY_MODE') ?? '0';
+  if (!['0', '1'].includes(deliveryMode) || (deliveryMode === '1' && storage))
+    throw new Error('B2_DELIVERY_MODE_INVALID');
+  const delivery = deliveryMode === '1' ? createLocalDeliveryHook({
+    secret: Deno.env.get('B2_LOCAL_SEND_EMAIL_SECRET'),
+    ledgerKey: Deno.env.get('B2_LOCAL_DELIVERY_LEDGER_KEY'),
+    brokerKey: Deno.env.get('B2_DELIVERY_BROKER_KEY'), anonKey,
+  }) : undefined;
+  Deno.serve(createNativeBrokerHttpHandler(broker, workflows, profile, resource, storage, delivery));
 } else {
   const admin = new LocalSupabaseAuthAdmin(dependencies);
   // Synthetic email transport: no external request and no OTP logging.
