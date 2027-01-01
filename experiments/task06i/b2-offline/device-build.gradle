@@ -1,0 +1,22 @@
+// Optional Windows init script for the local synthetic Android debug build.
+// Supply a drive root mapped only to this worktree's ignored dist directory.
+gradle.beforeProject { p ->
+    def drive = System.getenv('B2_ANDROID_DIST')
+    def modules = [':react-native-reanimated': '../dist/ra',
+                   ':react-native-gesture-handler': '../dist/gh',
+                   ':app': "${drive}/b2app"]
+    if (!modules.containsKey(p.path)) return
+
+    if (System.getenv('EXPO_PUBLIC_AUTH_MODE') != 'local-native-b2' ||
+        !(drive ==~ /[A-Za-z]:/) ||
+        !java.nio.file.Files.isSameFile(new File("${drive}/").toPath(),
+                                         p.rootProject.file('../dist').toPath())) {
+        throw new GradleException('Expected a drive alias for this local B2 dist directory')
+    }
+    p.plugins.withId(p.path == ':app' ? 'com.android.application' : 'com.android.library') {
+        p.extensions.getByName('androidComponents').finalizeDsl { android ->
+            android.externalNativeBuild.cmake.buildStagingDirectory =
+                p.rootProject.file(modules[p.path])
+        }
+    }
+}

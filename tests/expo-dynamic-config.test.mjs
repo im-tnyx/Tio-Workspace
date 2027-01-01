@@ -62,6 +62,21 @@ test('local Auth uses a separate native identity and cannot enter the Expo Go ca
   assert.match(card.stderr, /Local Auth cannot be published/);
 });
 
+test('local native device proof isolates SQLCipher and forbids OTA and card publishing', () => {
+  const env = { EXPO_PUBLIC_AUTH_MODE: 'local-native-b2' };
+  const result = resolve(env);
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(result.stdout);
+  assert.equal(config.android.package, 'com.tnyx.tio.localnativeb2');
+  assert.equal(config.ios.bundleIdentifier, config.android.package);
+  assert.equal(config.android.allowBackup, false);
+  assert.equal(config.updates.enabled, false);
+  assert.deepEqual(config.plugins.find(p => p[0] === 'expo-sqlite'), ['expo-sqlite', { useSQLCipher: true }]);
+  assert.notEqual(resolve({ ...env, TNYX_EXPO_GO_CARD: '1' }).status, 0);
+  assert.equal(JSON.parse(resolve({ EXPO_PUBLIC_AUTH_MODE: '' }).stdout).plugins
+    .some(p => p[0] === 'expo-sqlite'), false);
+});
+
 test('Expo rejects an invalid card mode', () => {
   const result = resolve({ TNYX_EXPO_GO_CARD: 'true' });
   assert.notEqual(result.status, 0);
