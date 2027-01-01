@@ -14,8 +14,13 @@ $$;
 CREATE ROLE b2_storage_broker NOLOGIN NOINHERIT;
 CREATE ROLE b2_storage_io NOLOGIN NOINHERIT;
 GRANT b2_storage_broker TO authenticator;
-GRANT b2_storage_io TO supabase_storage_admin;
-GRANT USAGE ON SCHEMA private_auth TO b2_storage_broker, b2_storage_io;
+-- The pinned Storage connection already has membership in authenticator.
+-- Do not alter the reserved admin role. Keep IO outside the REST schemas.
+GRANT b2_storage_io TO authenticator;
+CREATE SCHEMA b2_storage_policy;
+REVOKE ALL ON SCHEMA b2_storage_policy FROM PUBLIC, anon, authenticated, service_role;
+GRANT USAGE ON SCHEMA b2_storage_policy TO b2_storage_io;
+GRANT USAGE ON SCHEMA private_auth TO b2_storage_broker;
 GRANT USAGE ON SCHEMA storage TO b2_storage_io;
 GRANT SELECT, INSERT, DELETE ON storage.objects TO b2_storage_io;
 
@@ -38,19 +43,19 @@ REVOKE ALL ON private_auth.local_storage_operations, private_auth.local_storage_
 
 -- Only pending inserts, reads of mapped objects and pending deletes. The IO
 -- credential cannot invoke broker RPCs or choose a new mapping.
-CREATE FUNCTION private_auth.local_storage_mapped(p_name text, p_phase text)
+CREATE FUNCTION b2_storage_policy.local_storage_mapped(p_name text, p_phase text)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT EXISTS (SELECT 1 FROM private_auth.local_storage_slots
     WHERE object_id::text = p_name AND (p_phase IS NULL OR phase = p_phase))
 $$;
-REVOKE ALL ON FUNCTION private_auth.local_storage_mapped(text,text) FROM PUBLIC, anon, authenticated, service_role;
-GRANT EXECUTE ON FUNCTION private_auth.local_storage_mapped(text,text) TO b2_storage_io;
+REVOKE ALL ON FUNCTION b2_storage_policy.local_storage_mapped(text,text) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION b2_storage_policy.local_storage_mapped(text,text) TO b2_storage_io;
 CREATE POLICY b2_storage_read ON storage.objects FOR SELECT TO b2_storage_io
-  USING (bucket_id = 'b2-synthetic' AND private_auth.local_storage_mapped(name,NULL));
+  USING (bucket_id = 'b2-synthetic' AND b2_storage_policy.local_storage_mapped(name,NULL));
 CREATE POLICY b2_storage_insert ON storage.objects FOR INSERT TO b2_storage_io
-  WITH CHECK (bucket_id = 'b2-synthetic' AND private_auth.local_storage_mapped(name,'upload'));
+  WITH CHECK (bucket_id = 'b2-synthetic' AND b2_storage_policy.local_storage_mapped(name,'upload'));
 CREATE POLICY b2_storage_delete ON storage.objects FOR DELETE TO b2_storage_io
-  USING (bucket_id = 'b2-synthetic' AND private_auth.local_storage_mapped(name,'cleanup'));
+  USING (bucket_id = 'b2-synthetic' AND b2_storage_policy.local_storage_mapped(name,'cleanup'));
 CREATE POLICY b2_storage_client_deny ON storage.objects AS RESTRICTIVE FOR ALL TO anon, authenticated
   USING (bucket_id <> 'b2-synthetic') WITH CHECK (bucket_id <> 'b2-synthetic');
 CREATE POLICY b2_bucket_client_deny ON storage.buckets AS RESTRICTIVE FOR ALL TO anon, authenticated

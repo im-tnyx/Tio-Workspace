@@ -71,7 +71,9 @@ test('disposable provider enforces private Storage access, operation recovery an
       AND has_function_privilege('b2_storage_broker',p.oid,'EXECUTE')
       AND p.oid<>'private_auth.local_storage_step(uuid,uuid,text,uuid,integer,text)'::regprocedure) AS no_extra_rpc,
     NOT has_table_privilege('b2_storage_io','storage.objects','UPDATE') AND
-    NOT pg_has_role('authenticator','b2_storage_io','MEMBER') AS scoped_io`, 'postgres');
+    pg_has_role('supabase_storage_admin','b2_storage_io','MEMBER') AND
+    NOT has_schema_privilege('b2_storage_io','private_auth','USAGE') AND
+    NOT has_table_privilege('b2_storage_broker','storage.objects','INSERT') AS scoped_io`, 'postgres');
   assert.deepEqual(grants, { private_bucket: true, rls: true, tables_denied: true, rpc_denied: true,
     no_extra_rpc: true, scoped_io: true });
   assert.equal((await catalog()).n, 0);
