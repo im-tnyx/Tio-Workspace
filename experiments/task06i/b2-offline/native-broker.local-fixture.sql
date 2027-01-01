@@ -91,7 +91,7 @@ RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
     workflow private_auth.local_native_workflows%ROWTYPE;
     recent timestamptz[];
-    current_timepoint timestamptz := clock_timestamp();
+    current_timepoint timestamptz;
 BEGIN
     IF p_email IS NULL OR p_email <> lower(btrim(p_email)) OR length(p_email) NOT BETWEEN 1 AND 254
        OR p_purpose IS NULL OR p_purpose NOT IN ('signup', 'recovery') THEN
@@ -100,6 +100,8 @@ BEGIN
     PERFORM private_auth.clear_expired_local_native_workflows();
     INSERT INTO private_auth.local_native_workflows (email) VALUES (p_email) ON CONFLICT DO NOTHING;
     SELECT * INTO STRICT workflow FROM private_auth.local_native_workflows WHERE email = p_email FOR UPDATE;
+    -- A queued request must use the time at which it acquired the email lock.
+    current_timepoint := clock_timestamp();
     IF workflow.state IN ('sending', 'verifying', 'committing', 'quarantined')
        OR (workflow.state = 'verified' AND workflow.expires_at > current_timepoint)
        OR (p_purpose = 'signup' AND workflow.signup_resume_user_id IS NOT NULL)
@@ -122,18 +124,33 @@ END
 $$;
 
 CREATE FUNCTION private_auth.start_local_native_verification(p_email text, p_purpose text)
-RETURNS uuid LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = '' AS $$
+RETURNS uuid LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE workflow_id uuid;
+BEGIN
+    SELECT id INTO workflow_id FROM private_auth.local_native_workflows
+    WHERE email = p_email AND purpose = p_purpose AND state = 'waiting' AND attempts < 5 FOR UPDATE;
+    IF NOT FOUND THEN RETURN NULL; END IF;
     UPDATE private_auth.local_native_workflows SET state = 'verifying', attempts = attempts + 1
-    WHERE email = p_email AND purpose = p_purpose AND state = 'waiting'
-        AND attempts < 5 AND expires_at > clock_timestamp()
-    RETURNING id;
+    WHERE id = workflow_id AND expires_at > clock_timestamp()
+    RETURNING id INTO workflow_id;
+    RETURN workflow_id;
+END
 $$;
 
 CREATE FUNCTION private_auth.move_local_native_workflow(p_id uuid, p_from text, p_to text)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
-    IF (p_from = 'sending' AND p_to IN ('waiting', 'closed', 'quarantined')) OR
-       (p_from = 'verifying' AND p_to IN ('wrong_code', 'quarantined')) OR
+    PERFORM 1 FROM private_auth.local_native_workflows WHERE id = p_id AND state = p_from FOR UPDATE;
+    IF NOT FOUND THEN RETURN false; END IF;
+    IF p_from = 'sending' AND p_to IN ('waiting', 'closed', 'quarantined') THEN
+        -- Anchor the same reserved slot at the provider outcome. A slow send
+        -- cannot shorten the next interval or extend the original OTP lifetime.
+        UPDATE private_auth.local_native_workflows
+        SET state = p_to, sends[cardinality(sends)] = GREATEST(sends[cardinality(sends)], clock_timestamp())
+        WHERE id = p_id AND cardinality(sends) > 0;
+        RETURN FOUND;
+    END IF;
+    IF (p_from = 'verifying' AND p_to IN ('wrong_code', 'quarantined')) OR
        (p_from = 'verified' AND p_to = 'quarantined') OR
        (p_from = 'committing' AND p_to IN ('closed', 'quarantined')) THEN
         UPDATE private_auth.local_native_workflows
@@ -155,6 +172,8 @@ CREATE FUNCTION private_auth.save_local_native_workflow(
     p_id uuid, p_user_id uuid, p_session_id uuid, p_handle_digest text, p_sealed jsonb, p_exp bigint)
 RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 BEGIN
+    PERFORM 1 FROM private_auth.local_native_workflows WHERE id = p_id AND state = 'verifying' FOR UPDATE;
+    IF NOT FOUND THEN RETURN false; END IF;
     UPDATE private_auth.local_native_workflows
     SET state = 'verified', user_id = p_user_id, session_id = p_session_id,
         signup_resume_user_id = CASE WHEN purpose = 'signup' THEN p_user_id ELSE signup_resume_user_id END,
@@ -175,12 +194,12 @@ BEGIN
     WHERE email = p_email AND purpose = p_purpose AND handle_digest = p_handle_digest AND state = 'verified'
     FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
-    IF workflow.expires_at <= clock_timestamp() THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('b2-native-recovery:' || workflow.user_id::text, 0));
+    IF workflow.expires_at IS NULL OR workflow.expires_at <= clock_timestamp() THEN
         UPDATE private_auth.local_native_workflows SET state = 'closed', sealed = NULL, handle_digest = NULL
         WHERE id = workflow.id;
         RETURN NULL;
     END IF;
-    PERFORM pg_advisory_xact_lock(hashtextextended('b2-native-recovery:' || workflow.user_id::text, 0));
     IF EXISTS (SELECT 1 FROM private_auth.local_native_workflows WHERE user_id = workflow.user_id
         AND id <> workflow.id AND state IN ('committing', 'quarantined')) THEN RETURN NULL; END IF;
     IF p_purpose = 'recovery' THEN

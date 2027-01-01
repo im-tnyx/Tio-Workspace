@@ -2,7 +2,7 @@ import { validNewPassword } from './password-policy.mjs';
 
 const encoder = new TextEncoder();
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const handlePattern = /^[0-9a-f-]{36}$/;
+const validId = value => typeof value === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(value);
 const generic = () => ({ success: true, message: 'If eligible, an email has been sent' });
 const denied = () => new Error('request_rejected');
 const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -11,7 +11,8 @@ const aad = ({ id, email, purpose, userId, sessionId }) => encoder.encode(JSON.s
   [id, email, purpose, userId, sessionId],
 ));
 
-function normalizeEmail(email) {
+function normalizeEmail(email, purpose) {
+  if (purpose !== 'signup' && purpose !== 'recovery') throw denied();
   if (typeof email !== 'string' || email.length > 254 || !emailPattern.test(email.trim())) throw denied();
   return email.trim().toLowerCase();
 }
@@ -54,18 +55,19 @@ export function createNativeCredentialWorkflows({ providerOrigin, anonKey, broke
 
   return {
     async request({ email: input }, purpose) {
-      const email = normalizeEmail(input);
+      const email = normalizeEmail(input, purpose);
       const started = performance.now();
       try {
         const id = await store.reserveNativeOtp(email, purpose);
-        if (!id) return generic();
+        if (id === null) return generic();
+        if (!validId(id)) throw denied();
         let outcome = 'quarantined';
         try {
           const response = await send(purpose === 'signup' ? '/otp' : '/recover', {
             body: { email, ...(purpose === 'signup' && { create_user: true }) },
           });
           if (response.ok) outcome = 'waiting';
-          else if (response.status >= 400 && response.status < 500) outcome = 'closed';
+          else if (response.status >= 400 && response.status < 500 && response.status !== 408) outcome = 'closed';
         } catch {
           // An unknown delivery outcome must not be followed by an automatic resend.
         }
@@ -77,10 +79,10 @@ export function createNativeCredentialWorkflows({ providerOrigin, anonKey, broke
       }
     },
     async verify({ email: input, code }, purpose) {
-      const email = normalizeEmail(input);
+      const email = normalizeEmail(input, purpose);
       if (typeof code !== 'string' || !/^[0-9]{6}$/.test(code)) throw denied();
       const id = await store.startNativeVerification(email, purpose);
-      if (!id) throw denied();
+      if (!validId(id)) throw denied();
       let token;
       let rejectedOtp = false;
       try {
@@ -97,20 +99,20 @@ export function createNativeCredentialWorkflows({ providerOrigin, anonKey, broke
         if (identity.email !== email) throw denied();
         const binding = { id, email, purpose, ...identity };
         const handle = crypto.randomUUID();
-        if (!await store.saveNativeWorkflow(binding, await digest(handle), await seal(token, binding)))
+        if (await store.saveNativeWorkflow(binding, await digest(handle), await seal(token, binding)) !== true)
           throw denied();
         return { grantId: handle };
       } catch {
         if (typeof token === 'string') await revoke(token).catch(() => {});
         const moved = await store.moveNativeWorkflow(id, 'verifying', rejectedOtp ? 'wrong_code' : 'quarantined');
-        if (!moved && !rejectedOtp)
+        if (moved !== true && !rejectedOtp)
           await store.moveNativeWorkflow(id, 'verified', 'quarantined');
         throw denied();
       }
     },
     async complete({ email: input, grantId, password }, purpose) {
-      const email = normalizeEmail(input);
-      if (typeof grantId !== 'string' || !handlePattern.test(grantId) || !validNewPassword(password)) throw denied();
+      const email = normalizeEmail(input, purpose);
+      if (!validId(grantId) || !validNewPassword(password)) throw denied();
       const claim = await store.claimNativeWorkflow(email, purpose, await digest(grantId));
       if (!claim) throw denied();
       const { id, user_id: userId, session_id: sessionId, sealed } = claim;
@@ -124,7 +126,7 @@ export function createNativeCredentialWorkflows({ providerOrigin, anonKey, broke
         if (!updated.ok || (await updated.json()).id !== userId) throw denied();
         await revoke(token);
         revoked = true;
-        if (!await store.moveNativeWorkflow(id, 'committing', 'closed')) throw denied();
+        if (await store.moveNativeWorkflow(id, 'committing', 'closed') !== true) throw denied();
         return { completed: true, userId };
       } catch {
         if (token && !revoked) await revoke(token).catch(() => {});
