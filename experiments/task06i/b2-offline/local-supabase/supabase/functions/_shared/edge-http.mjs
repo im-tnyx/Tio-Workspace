@@ -58,7 +58,7 @@ const nativeWorkflows = Object.freeze({
   '/recovery/reset': ['complete', 'recovery'],
 });
 
-export function createNativeBrokerHttpHandler(broker, workflows, profile, resource) {
+export function createNativeBrokerHttpHandler(broker, workflows, profile, resource, storage) {
   return async request => {
     const route = new URL(request.url).pathname.replace(/^.*\/b2-auth/, '');
     if (workflows && request.method === 'GET' && route === '/native/otp-template') {
@@ -68,6 +68,18 @@ export function createNativeBrokerHttpHandler(broker, workflows, profile, resour
     }
     if (request.method !== 'POST') return json(404, { error: 'request_rejected' });
     try {
+      if (route.startsWith('/native/storage/')) {
+        const action = route.slice('/native/storage/'.length);
+        if (!storage || !['upload', 'download', 'cleanup', 'operation'].includes(action))
+          return json(404, { error: 'request_rejected' });
+        if (new URL(request.url).search || request.headers.has('range') ||
+            request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+          return json(400, { error: 'request_rejected' });
+        const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+        const result = await storage(action, token, await readSmallJson(request), request.signal);
+        if (action === 'download') return result;
+        return json(result?.state === 'pending' ? 202 : 200, result);
+      }
       const resourceRoutes = { '/native/data/read': 'read', '/native/data/write': 'write',
         '/native/data/operation': 'operation', '/native/protected-fixture': 'edge', '/native/edge/authorize': 'edge' };
       if (Object.hasOwn(resourceRoutes, route)) {

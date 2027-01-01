@@ -1,5 +1,7 @@
 # 🧭 Current AI Context
 
+2027-01-01 · [B2 protected Storage](tasks/auth/b2-protected-storage.md) extends merged PR #78 in a disposable local fixture. See [current review requirements](../AGENTS.md#12-git-pr-merge-and-post-merge-discipline). Prior formal reviews remain historical evidence.
+
 > Read after [AGENTS.md](../AGENTS.md). This pointer is task metadata, not proof of live GitHub/CI status.
 
 | Field | Value |

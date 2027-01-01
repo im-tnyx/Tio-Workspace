@@ -1,0 +1,38 @@
+# Optional final overlay. Never enable b2-disabled. Select storage explicitly.
+services:
+  storage:
+    profiles: !override [b2-storage]
+    image: supabase/storage-api@sha256:57bb8e5ac1da1b4f2517dfafbcaa312a12cc6c8a4ccfead026252e98424202be
+    platform: linux/amd64
+    pull_policy: never
+    container_name: tio-06i-b2-local-storage
+    restart: "no"
+    depends_on: !override
+      db:
+        condition: service_healthy
+    ports: !override []
+    networks: !override [b2-private]
+    volumes: !override
+      - b2-storage-data:/var/lib/storage
+    environment: !override
+      ANON_KEY: ${ANON_KEY:?local anon required}
+      SERVICE_KEY: ${SERVICE_ROLE_KEY:?local service required}
+      AUTH_JWT_SECRET: ${JWT_SECRET:?local signing secret required}
+      DATABASE_URL: postgres://supabase_storage_admin:${POSTGRES_PASSWORD:?local password required}@db:5432/postgres
+      STORAGE_PUBLIC_URL: http://storage:5000
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      FILE_SIZE_LIMIT: "4096"
+      GLOBAL_S3_BUCKET: b2local
+      TENANT_ID: b2local
+      REGION: local
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+      S3_PROTOCOL_ENABLED: "false"
+  functions:
+    environment:
+      B2_LOCAL_STORAGE_MODE: "1"
+      B2_STORAGE_BROKER_KEY: ${B2_STORAGE_BROKER_KEY:?local storage broker credential required}
+      B2_STORAGE_IO_KEY: ${B2_STORAGE_IO_KEY:?local storage object credential required}
+volumes:
+  b2-storage-data:
+    name: tio-06i-b2-local-storage-data
