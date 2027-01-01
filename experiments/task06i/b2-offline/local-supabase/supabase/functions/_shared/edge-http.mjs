@@ -58,7 +58,7 @@ const nativeWorkflows = Object.freeze({
   '/recovery/reset': ['complete', 'recovery'],
 });
 
-export function createNativeBrokerHttpHandler(broker, workflows, profile) {
+export function createNativeBrokerHttpHandler(broker, workflows, profile, resource) {
   return async request => {
     const route = new URL(request.url).pathname.replace(/^.*\/b2-auth/, '');
     if (workflows && request.method === 'GET' && route === '/native/otp-template') {
@@ -68,9 +68,21 @@ export function createNativeBrokerHttpHandler(broker, workflows, profile) {
     }
     if (request.method !== 'POST') return json(404, { error: 'request_rejected' });
     try {
+      const resourceRoutes = { '/native/data/read': 'read', '/native/data/write': 'write',
+        '/native/data/operation': 'operation', '/native/protected-fixture': 'edge', '/native/edge/authorize': 'edge' };
+      if (Object.hasOwn(resourceRoutes, route)) {
+        const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+        // Without the restriction-aware resource policy there is no protected
+        // fixture authorization; setup endpoints remain available separately.
+        if (!resource) return json(404, { error: 'request_rejected' });
+        const method = resourceRoutes[route];
+        if (method === 'read' || method === 'edge') return json(200, await resource[method](token));
+        if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+          return json(400, { error: 'request_rejected' });
+        return json(200, await resource[method](token, await readSmallJson(request)));
+      }
       const profileRoutes = { '/native/profile': 'read', '/native/profile/save': 'save',
-        '/native/profile/complete': 'complete', '/native/profile/operation': 'operation',
-        '/native/protected-fixture': 'protectedResource' };
+        '/native/profile/complete': 'complete', '/native/profile/operation': 'operation' };
       if (profile && Object.hasOwn(profileRoutes, route)) {
         const token = /^Bearer (\S+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
         const method = profileRoutes[route];

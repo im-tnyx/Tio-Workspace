@@ -178,7 +178,8 @@ test('native provider OTP sessions and their refresh cannot create broker admiss
   const direct = await send('/functions/v1/b2-auth/native/session', {}, tokens.access_token);
   assert.equal(direct.status, 401);
   assert.equal((await send('/functions/v1/b2-auth/native/profile', {}, tokens.access_token)).status, 401);
-  assert.equal((await send('/functions/v1/b2-auth/native/protected-fixture', {}, tokens.access_token)).status, 401);
+  assert.equal((await send('/functions/v1/b2-auth/native/protected-fixture', {}, tokens.access_token)).status,
+    process.env.B2_LOCAL_RESOURCE_MODE === '1' ? 401 : 404);
   const refreshed = await send('/functions/v1/b2-auth/native/refresh', { refresh_token: tokens.refresh_token });
   assert.equal(refreshed.status, 401);
   assert.equal((await send('/auth/v1/logout?scope=local', {}, tokens.access_token)).status, 204);

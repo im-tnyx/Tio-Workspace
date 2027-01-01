@@ -67,7 +67,8 @@ test('HTTP profile setup rejects unauthenticated callers and uncertain writes re
   });
   assert.equal((await handler(request('/native/profile', 'otp'))).status, 401);
   assert.equal((await handler(request('/native/profile', 'password-admitted'))).status, 200);
-  assert.equal((await handler(request('/native/protected-fixture', 'password-admitted'))).status, 401);
+  assert.equal((await handler(request('/native/protected-fixture', 'password-admitted'))).status, 404);
+  assert.equal((await handler(request('/native/data/read', 'password-admitted'))).status, 404);
   const broken = createNativeBrokerHttpHandler({}, null, { async save() { throw new Error('rpc_outcome_indeterminate'); } });
   assert.equal((await broken(request('/native/profile/save', 'password-admitted', { operationId: op }))).status, 503);
 });

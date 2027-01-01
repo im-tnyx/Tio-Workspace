@@ -6,6 +6,7 @@ import { createEdgeHttpHandler, createNativeBrokerHttpHandler } from '../_shared
 import { createLocalNativeAuthBroker } from '../_shared/native-auth-broker.mjs';
 import { createNativeCredentialWorkflows } from '../_shared/native-credential-workflows.mjs';
 import { createNativeProfile } from '../_shared/native-profile.mjs';
+import { createLocalResourceStore, createNativeResource } from '../_shared/native-resource.mjs';
 
 const url = Deno.env.get('SUPABASE_URL');
 const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -28,7 +29,16 @@ if (Deno.env.get('B2_LOCAL_NATIVE_BROKER_MODE') === '1') {
     sealKey: Deno.env.get('B2_LOCAL_NATIVE_SEAL_KEY'),
   });
   const profile = createNativeProfile({ broker, store });
-  Deno.serve(createNativeBrokerHttpHandler(broker, workflows, profile));
+  const resourceMode = Deno.env.get('B2_LOCAL_RESOURCE_MODE') ?? '0';
+  if (resourceMode !== '0' && resourceMode !== '1') throw new Error('B2_RESOURCE_MODE_INVALID');
+  let resource;
+  if (resourceMode === '1') {
+    const resourceKey = Deno.env.get('B2_RESOURCE_BROKER_KEY');
+    if (!resourceKey || resourceKey === key || resourceKey === anonKey) throw new Error('B2_RESOURCE_KEY_REQUIRED');
+    const resourceStore = createLocalResourceStore({ url, anonKey, resourceKey, allowDockerInternal: true });
+    resource = createNativeResource({ broker, store: resourceStore });
+  }
+  Deno.serve(createNativeBrokerHttpHandler(broker, workflows, profile, resource));
 } else {
   const admin = new LocalSupabaseAuthAdmin(dependencies);
   // Synthetic email transport: no external request and no OTP logging.
