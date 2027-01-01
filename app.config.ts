@@ -14,7 +14,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   if (cardMode && cardMode !== '1') {
     throw new Error('Invalid Expo Go card mode');
   }
-  const local = process.env.EXPO_PUBLIC_AUTH_MODE === 'local-b2';
+  const native = process.env.EXPO_PUBLIC_AUTH_MODE === 'local-native-b2';
+  const local = native || process.env.EXPO_PUBLIC_AUTH_MODE === 'local-b2';
+  const localId = native ? 'com.tnyx.tio.localnativeb2' : 'com.tnyx.tio.localauth';
   if (local && cardMode === '1') {
     throw new Error('Local Auth cannot be published on the Expo Go card');
   }
@@ -28,9 +30,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     name: local ? 'Tnyx Local Auth' : config.name ?? 'Tnyx',
     owner,
     slug,
-    scheme: local ? 'tnyx-local-auth' : config.scheme,
-    android: { ...config.android, package: local ? 'com.tnyx.tio.localauth' : config.android?.package },
-    ios: { ...config.ios, bundleIdentifier: local ? 'com.tnyx.tio.localauth' : config.ios?.bundleIdentifier },
+    scheme: native ? 'tnyx-local-native-b2' : local ? 'tnyx-local-auth' : config.scheme,
+    android: { ...config.android, package: local ? localId : config.android?.package,
+      ...(native && { allowBackup: false }) },
+    ios: { ...config.ios, bundleIdentifier: local ? localId : config.ios?.bundleIdentifier },
     runtimeVersion: cardMode === '1' ? { policy: 'sdkVersion' } : config.runtimeVersion,
     updates: local
       ? { ...config.updates, url: `https://u.expo.dev/${projectId}`, enabled: false }
@@ -38,6 +41,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     extra: { ...config.extra, eas: { ...config.extra?.eas, projectId } },
     plugins: [...(config.plugins ?? []), 'expo-secure-store'],
   };
+  if (native) result.plugins?.push(['expo-sqlite', { useSQLCipher: true }]);
   if (!local || process.platform !== 'win32') return result;
   // Register before root plugins: ReactRootProjectPlugin eagerly evaluates :app.
   return withProjectBuildGradle(result, mod => {

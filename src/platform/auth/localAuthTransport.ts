@@ -3,12 +3,18 @@ import * as SecureStore from 'expo-secure-store';
 import { boundSessionStorage, localBindingKey as bindingKey } from './boundSessionStorage';
 import { foregroundRefresh } from './foregroundRefresh';
 import { localNativeBrokerFetch } from './localNativeBrokerFetch';
+import { cachedSessionOwner, checkSessionError, eligibleDeviceOwner, publishSession, transientStatus } from './deviceStore';
+import { nativeDeviceStore } from './nativeDeviceStore';
 
 // Dedicated synthetic development namespace; never the production binding.
 const options = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 export function createLocalAuthTransport(url: string, key: string, nativeBroker = false) {
+  // Never initialize native SQLite in the preview or a release bundle.
+  const device = __DEV__ && nativeBroker && process.env.EXPO_PUBLIC_AUTH_MODE === 'local-native-b2'
+    ? nativeDeviceStore : null;
+  const storageKey = nativeBroker ? 'tnyx.local-native-b2.session' : 'tnyx.local-b2.session';
   const client = createClient(url, key, { ...(nativeBroker && { global: { fetch: localNativeBrokerFetch(url) } }), auth: {
-    storageKey: nativeBroker ? 'tnyx.local-native-b2.session' : 'tnyx.local-b2.session', persistSession: true,
+    storageKey, persistSession: true,
     detectSessionInUrl: false, autoRefreshToken: false, lock: processLock,
     storage: boundSessionStorage({
       getItem: name => SecureStore.getItemAsync(name, options),
@@ -18,7 +24,63 @@ export function createLocalAuthTransport(url: string, key: string, nativeBroker 
   } });
   const refresh = foregroundRefresh(() => client.auth.startAutoRefresh(),
     () => client.auth.stopAutoRefresh());
+  let signingIn = false;
+  async function verifyDevice() {
+    if (!device) throw new Error('device_locked');
+    return device.online(async () => {
+      const bound = await SecureStore.getItemAsync(bindingKey, options);
+      const { data, error } = await client.auth.getSession();
+      checkSessionError(error);
+      if (!bound || !data.session || data.session.user.id !== bound) throw new Error('device_locked');
+      const owner = await eligibleDeviceOwner(url, key, data.session.access_token);
+      if (owner !== bound) throw new Error('device_locked');
+      return owner;
+    });
+  }
+  async function signInBound(email: string, password: string) {
+    const generation = refresh.current();
+    const bound = await SecureStore.getItemAsync(bindingKey, options);
+    if (generation !== refresh.current()) throw new Error('request_rejected');
+    const { data, error } = await client.auth.signInWithPassword({ email, password });
+    if (error || !data.user || !data.session) throw new Error('request_rejected');
+    const owner = data.user.id;
+    try {
+      await publishSession(() => generation === refresh.current(),
+        async () => (bound === null || bound === owner) && (!device || await device.accepts(owner)),
+        async () => {
+          await device?.lock();
+          if (generation !== refresh.current()) throw new Error('request_rejected');
+          await SecureStore.setItemAsync(bindingKey, owner, options);
+        },
+        () => refresh.start(generation));
+    } catch {
+      await refresh.invalidate();
+      try {
+        // Revoke using the newly issued token before the binding adapter discards it.
+        const logout = nativeBroker ? '/functions/v1/b2-auth/native/logout' : '/auth/v1/logout?scope=local';
+        const response = await fetch(`${url}${logout}`, {
+          method: 'POST', headers: { apikey: key, Authorization: `Bearer ${data.session.access_token}` },
+          signal: AbortSignal.timeout(15000),
+        });
+        if (response.status !== 204) throw new Error('request_rejected');
+        if (__DEV__) console.info('LOCAL_B2_REJECTED_SESSION_LOGOUT_CONFIRMED');
+      } finally {
+        await Promise.all([client.auth.signOut({ scope: 'local' }), device?.lock()]);
+      }
+      throw new Error('request_rejected');
+    }
+  }
   return {
+    // Test-harness only. DevelopmentAuth exposes neither capability to the UI.
+    verifyDevice,
+    async verifyOfflineDevice() {
+      if (!device) throw new Error('device_locked');
+      return device.offline(async () => {
+        const bound = await SecureStore.getItemAsync(bindingKey, options);
+        const saved = await SecureStore.getItemAsync(storageKey, options);
+        return cachedSessionOwner(bound, saved);
+      });
+    },
     async edge(path: string, body: Record<string, string>): Promise<Record<string, unknown>> {
       const response = await fetch(`${url}/functions/v1/b2-auth${path}`, {
         method: 'POST', headers: { apikey: key, Authorization: `Bearer ${key}`,
@@ -29,39 +91,15 @@ export function createLocalAuthTransport(url: string, key: string, nativeBroker 
       return response.json();
     },
     async signIn(email: string, password: string) {
-      const bound = await SecureStore.getItemAsync(bindingKey, options);
-      const { data, error } = await client.auth.signInWithPassword({ email, password });
-      if (error || !data.user || !data.session) throw new Error('request_rejected');
-      if (bound && bound !== data.user.id) {
-        await refresh.invalidate();
-        try {
-          // The binding adapter discards this session on read. Revoke it using
-          // the just-issued token before the SDK loses access to that token.
-          const logout = nativeBroker ? '/functions/v1/b2-auth/native/logout' : '/auth/v1/logout?scope=local';
-          const response = await fetch(`${url}${logout}`, {
-            method: 'POST', headers: { apikey: key,
-              Authorization: `Bearer ${data.session.access_token}` },
-            signal: AbortSignal.timeout(15000),
-          });
-          if (response.status !== 204) throw new Error('request_rejected');
-          if (__DEV__) console.info('LOCAL_B2_REJECTED_SESSION_LOGOUT_CONFIRMED');
-        } finally {
-          await client.auth.signOut({ scope: 'local' });
-        }
-        throw new Error('request_rejected');
-      }
-      try {
-        await SecureStore.setItemAsync(bindingKey, data.user.id, options);
-        await refresh.start(refresh.current());
-      } catch {
-        await client.auth.signOut({ scope: 'local' });
-        throw new Error('request_rejected');
-      }
+      if (signingIn) throw new Error('request_rejected');
+      signingIn = true;
+      try { await signInBound(email, password); }
+      finally { signingIn = false; }
     },
     async signOut() {
       // Fence pending foreground checks before removing the local session.
-      await refresh.invalidate();
-      const { error } = await client.auth.signOut({ scope: 'local' });
+      const invalidated = refresh.invalidate();
+      const [{ error }] = await Promise.all([client.auth.signOut({ scope: 'local' }), device?.lock(), invalidated]);
       if (error) throw new Error('request_rejected');
       if (__DEV__) console.info('LOCAL_B2_LOCAL_SIGNOUT_COMPLETED');
     },
@@ -73,10 +111,13 @@ export function createLocalAuthTransport(url: string, key: string, nativeBroker 
       if (!bound) return;
       const { data, error } = await client.auth.getUser();
       if (error || !data.user) {
+        if (generation === refresh.current() && (!error || error.status === 401 || error.status === 403))
+          await device?.lock();
         if (__DEV__ && generation === refresh.current()) console.info('LOCAL_B2_SESSION_UNVERIFIED');
         return;
       }
       if (data.user.id !== bound) {
+        await device?.lock();
         await client.auth.signOut({ scope: 'local' });
         return;
       }
@@ -87,12 +128,16 @@ export function createLocalAuthTransport(url: string, key: string, nativeBroker 
           method: 'POST', headers: { apikey: key, Authorization: `Bearer ${session.session.access_token}` },
           signal: AbortSignal.timeout(15000),
         });
-        if (!current.ok || (await current.json()).userId !== bound) return;
+        if (transientStatus(current.status)) return;
+        if (current.status !== 200 || (await current.json().catch(() => null))?.userId !== bound) {
+          if (generation === refresh.current()) await device?.lock();
+          return;
+        }
       }
       await refresh.start(generation);
       // Development-only outcome, never storage contents, tokens or identity.
       if (__DEV__ && generation === refresh.current()) console.info('LOCAL_B2_BOUND_SESSION_VERIFIED');
     },
-    pause: () => refresh.pause(),
+    pause() { device?.pause(); return refresh.pause(); },
   };
 }
