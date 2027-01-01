@@ -58,9 +58,10 @@ const nativeWorkflows = Object.freeze({
   '/recovery/reset': ['complete', 'recovery'],
 });
 
-export function createNativeBrokerHttpHandler(broker, workflows, profile, resource, storage) {
+export function createNativeBrokerHttpHandler(broker, workflows, profile, resource, storage, delivery) {
   return async request => {
     const route = new URL(request.url).pathname.replace(/^.*\/b2-auth/, '');
+    if (delivery && route === '/native/send-email') return delivery(request);
     if (workflows && request.method === 'GET' && route === '/native/otp-template') {
       return new Response('<p>Tio local verification code: {{ .Token }}</p>', {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },

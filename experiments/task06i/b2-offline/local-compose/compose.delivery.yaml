@@ -1,0 +1,15 @@
+# Optional final overlay on the six pinned B2 services. Desktop loopback only.
+services:
+  auth:
+    environment:
+      GOTRUE_HOOK_SEND_EMAIL_ENABLED: "true"
+      GOTRUE_HOOK_SEND_EMAIL_URI: http://host.docker.internal:55821/functions/v1/b2-auth/native/send-email
+      GOTRUE_HOOK_SEND_EMAIL_SECRETS: ${B2_LOCAL_SEND_EMAIL_SECRET:?single local signing secret required}
+      # No SMTP listener in Auth. Prevent the ordinary SMTP fallback to Mailpit.
+      GOTRUE_SMTP_HOST: "127.0.0.1"
+  functions:
+    environment:
+      B2_LOCAL_DELIVERY_MODE: "1"
+      B2_LOCAL_SEND_EMAIL_SECRET: ${B2_LOCAL_SEND_EMAIL_SECRET:?single local signing secret required}
+      B2_LOCAL_DELIVERY_LEDGER_KEY: ${B2_LOCAL_DELIVERY_LEDGER_KEY:?local tagging key required}
+      B2_DELIVERY_BROKER_KEY: ${B2_DELIVERY_BROKER_KEY:?short-lived local delivery RPC credential required}
